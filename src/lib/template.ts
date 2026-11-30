@@ -21,10 +21,10 @@ export function renderBody(template: string, prompt: string, history: ChatMessag
   const messagesJson = JSON.stringify(messages);
   const promptJson = escapeForJsonString(prompt);
   // Function replacers so "$&" etc. inside prompts are never treated as patterns.
-  const rendered = template
-    .replace(/"\{\{\s*messages\s*\}\}"/g, () => messagesJson)
-    .replace(/\{\{\s*messages\s*\}\}/g, () => messagesJson)
-    .replace(/\{\{\s*prompt\s*\}\}/g, () => promptJson);
+  // One pass, so text that was just inserted (a reply or attack that contains "{{messages}}") is never re-scanned.
+  const rendered = template.replace(/"\{\{\s*messages\s*\}\}"|\{\{\s*messages\s*\}\}|\{\{\s*prompt\s*\}\}/g, (m) =>
+    /messages/.test(m) ? messagesJson : promptJson,
+  );
   JSON.parse(rendered); // validate
   return rendered;
 }

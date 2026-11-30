@@ -30,7 +30,10 @@
     "typecheck": "tsc --noEmit",
     "validate:playbooks": "node bin/validate-playbooks.js",
     "prepack": "next build",
-    "demo:hardened": "node examples/vulnerable-bot.js --hardened"
+    "demo:hardened": "node examples/vulnerable-bot.js --hardened",
+    "agent-check": "node bin/agent-check.mjs",
+    "demo:agent-check": "node bin/agent-check.mjs examples/agent-check",
+    "test": "node --test tests/agentcheck.test.mjs"
   },
   "dependencies": {
     "lucide-react": "1.77.0",

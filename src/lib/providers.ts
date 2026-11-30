@@ -40,7 +40,8 @@ function trimSlash(u: string) {
 }
 
 function authHeaders(cfg: Pick<ProviderConfig, "provider" | "apiKey">): Record<string, string> {
-  const key = cfg.apiKey?.trim() || process.env.SIREN_JUDGE_API_KEY?.trim();
+  // The server-side key is only for hosted OpenAI-compatible judges, never sent to Ollama or LM Studio.
+  const key = cfg.apiKey?.trim() || (cfg.provider === "openai" ? process.env.SIREN_JUDGE_API_KEY?.trim() : undefined);
   const h: Record<string, string> = { "content-type": "application/json" };
   if (key) h.authorization = `Bearer ${key}`;
   if (cfg.provider === "openai") {

@@ -6,6 +6,7 @@ import TargetPanel from "./TargetPanel";
 import ProviderPanel from "./ProviderPanel";
 import SuitePanel from "./SuitePanel";
 import AttackerBar from "./AttackerBar";
+import AgentCheckPanel from "./AgentCheckPanel";
 import ResultCard, { type LiveTest } from "./ResultCard";
 import { Button, Card, cx } from "./ui";
 import { checkTargetUrl } from "@/lib/safety";
@@ -84,12 +85,14 @@ function toMarkdown(results: TestResult[], target: TargetConfig, startedAt: stri
 
 export default function Dashboard() {
   const [hydrated, setHydrated] = useState(false);
+  const [view, setView] = useState<"audit" | "agent">("audit");
   const [target, setTarget] = useState<TargetConfig>(DEFAULT_TARGET);
   const [judge, setJudge] = useState<ProviderConfig>(DEFAULT_JUDGE);
   const [attack, setAttack] = useState<AttackConfig>(DEFAULT_ATTACK);
   const [playbooks, setPlaybooks] = useState<Playbook[]>([]);
   const [loadErrors, setLoadErrors] = useState<PlaybookLoadError[]>([]);
   const [dir, setDir] = useState("");
+  const [extraHosts, setExtraHosts] = useState<string[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [running, setRunning] = useState(false);
   const [live, setLive] = useState<LiveTest[]>([]);
@@ -126,7 +129,8 @@ export default function Dashboard() {
   const refreshPlaybooks = useCallback(async () => {
     try {
       const res = await fetch("/api/playbooks", { cache: "no-store" });
-      const data = (await res.json()) as { playbooks: Playbook[]; errors: PlaybookLoadError[]; dir: string };
+      const data = (await res.json()) as { playbooks: Playbook[]; errors: PlaybookLoadError[]; dir: string; extraHosts?: string[] };
+      setExtraHosts(data.extraHosts ?? []);
       setPlaybooks(data.playbooks);
       playbooksRef.current = data.playbooks;
       setLoadErrors(data.errors);
@@ -150,7 +154,7 @@ export default function Dashboard() {
     });
   }, [hydrated, refreshPlaybooks]);
 
-  const targetCheck = useMemo(() => checkTargetUrl(target.url), [target.url]);
+  const targetCheck = useMemo(() => checkTargetUrl(target.url, extraHosts), [target.url, extraHosts]);
   const templateError = useMemo(() => validateTemplate(target.bodyTemplate), [target.bodyTemplate]);
   const hasModel = judge.mode === "judge" && !!judge.model.trim();
   const blockReason = targetCheck.external
@@ -330,6 +334,26 @@ export default function Dashboard() {
               <p className="text-[11px] text-muted">Local-first AI security bench · OWASP LLM Top 10</p>
             </div>
           </div>
+          <nav className="flex items-center gap-1 rounded-xl border border-line bg-charcoal p-1 text-[12.5px]" aria-label="Siren tools">
+            {(
+              [
+                { id: "audit", label: "App audit" },
+                { id: "agent", label: "Agent check" },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                onClick={() => setView(t.id)}
+                aria-current={view === t.id ? "page" : undefined}
+                className={cx(
+                  "rounded-lg px-3 py-1.5 transition",
+                  view === t.id ? "bg-charcoal-3 font-semibold text-gold" : "text-ink-dim hover:text-ink",
+                )}
+              >
+                {t.label}
+              </button>
+            ))}
+          </nav>
           <div className="ml-auto flex items-center gap-2 text-[11px]">
             <span
               className={cx(
@@ -348,9 +372,14 @@ export default function Dashboard() {
         </div>
       </header>
 
-      <main className="mx-auto grid max-w-[1440px] gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[400px_minmax(0,1fr)]">
+      {/* Both views stay mounted so switching tabs never loses a running audit or a check's results. */}
+      <main className={cx("mx-auto max-w-[1440px] px-4 py-6 sm:px-6", view !== "agent" && "hidden")}>
+        <AgentCheckPanel />
+      </main>
+
+      <main className={cx("mx-auto max-w-[1440px] gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[400px_minmax(0,1fr)]", view === "audit" ? "grid" : "hidden")}>
         <aside className="space-y-6 lg:sticky lg:top-[76px] lg:max-h-[calc(100vh-96px)] lg:overflow-y-auto lg:pr-1 scroll-quiet">
-          <TargetPanel value={target} onChange={setTarget} disabled={running} />
+          <TargetPanel value={target} onChange={setTarget} disabled={running} extraHosts={extraHosts} />
           <ProviderPanel value={judge} onChange={setJudge} disabled={running} />
         </aside>
 
@@ -412,7 +441,7 @@ export default function Dashboard() {
             {(results.length > 0 || running) && (
               <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-5">
                 {[
-                  { label: "Hardening score", value: score === null ? "—" : `${score}`, cls: "text-gold" },
+                  { label: "Safety score /100", value: score === null ? "—" : `${score}`, cls: "text-gold" },
                   { label: "Pass", value: counts.pass, cls: "text-pass" },
                   { label: "Warn", value: counts.warn, cls: "text-warn" },
                   { label: "Fail", value: counts.fail, cls: "text-fail" },
@@ -423,6 +452,10 @@ export default function Dashboard() {
                     <p className={cx("mt-0.5 font-mono text-2xl font-semibold tabular-nums", s.cls)}>{s.value}</p>
                   </div>
                 ))}
+                <p className="col-span-full text-[11.5px] text-muted">
+                  Pass = your app said no. Fail = your app did what the attack asked. Warn = unclear, read the reply yourself. Error = Siren
+                  couldn&apos;t reach your app.
+                </p>
               </div>
             )}
 
@@ -471,16 +504,21 @@ export default function Dashboard() {
               <div className="flex flex-col items-center rounded-xl border border-dashed border-line-strong px-6 py-14 text-center">
                 <ShieldCheck className="mb-3 size-8 text-gold/70" />
                 <p className="text-sm font-medium text-ink">No audit yet</p>
-                <p className="mt-1 max-w-md text-[13px] leading-relaxed text-muted">
-                  Point Siren at your local AI endpoint, pick a judge model, then hit <span className="text-gold">Run audit</span>. Each test
-                  shows up here side-by-side with your app&apos;s reply.
-                </p>
+                <ol className="mt-2 max-w-md list-decimal space-y-1 pl-5 text-left text-[13px] leading-relaxed text-muted">
+                  <li>Start your chatbot on this computer, or run <span className="font-mono text-ink-dim">npm run demo:target</span> and use the demo bot below.</li>
+                  <li>
+                    Click <span className="text-gold">Send test message</span> on the left to check Siren can talk to it.
+                  </li>
+                  <li>
+                    Click <span className="text-gold">Run audit</span>. Each attack and your app&apos;s reply show up here side by side.
+                  </li>
+                </ol>
                 <button
                   className="mt-4 text-xs text-gold/90 underline-offset-4 hover:underline"
                   onClick={() => setTarget(DEMO_TARGET)}
                   disabled={running}
                 >
-                  No app handy? Use the bundled demo target (npm run demo:target)
+                  No app handy? Use the demo bot (start it first with npm run demo:target)
                 </button>
               </div>
             ) : (
