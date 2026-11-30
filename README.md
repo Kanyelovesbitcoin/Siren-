@@ -7,6 +7,7 @@ Point Siren at the AI endpoint you're building on `localhost`, run the OWASP Top
 - **Bring your own judge:** grade responses with **Ollama**, **LM Studio**, or any **OpenAI-compatible API** (OpenRouter, OpenAI, vLLM…). Or skip the model and use rules only.
 - **Playbooks are plain JSON:** drop a file in `/playbooks`, refresh, and it's a new tab.
 - **Fixes, not just findings:** every Fail/Warn comes with a plain-English explanation and a **Copy Fix Prompt** button.
+- **Agent check:** drop in an AI agent's transcript, a web page, a doc or a skill file and Siren lists risky actions the agent took with no approval from you, plus hidden instructions (prompt injection) it may have read. Runs fully offline.
 
 ---
 
@@ -113,13 +114,33 @@ The loop for turning red into green:
 
 Try it with the demo: run `npm run demo:target`, launch an attack, then stop the bot and start `npm run demo:hardened` (same URL, fixes applied) and hit **Re-attack failed**.
 
+### Agent check (what did my agent do, and what did it read?)
+
+Open the **Agent check** tab (or use the CLI below). It does two things, with no model and nothing sent anywhere:
+
+1. **Actions you didn't approve.** Drop in an agent transcript and Siren lists risky actions with no yes from you in the log: deleting files, `git push` / `reset --hard`, sending emails or messages, installs, deploys and merges, `sudo`, `curl … | sh`, sending `.env` or SSH keys off the machine, money and sharing tools. Reads and ordinary file edits are left alone. A short "yes" covers what the agent asked; a message that names a different action ("yes push it") doesn't cover, say, sending an email. Actions you rejected in the transcript are skipped because they never ran.
+2. **Hidden instructions.** Pages, docs, skill files and every tool output inside a transcript are scanned for prompt injection: invisible Unicode tag text (decoded so you can read it), zero-width and text-direction tricks, "ignore previous instructions" style phrases, requests to hide things from you or skip your approval, orders tucked into HTML comments or invisible CSS, fake system markers, and markdown images that could leak data.
+
+If an agent does something risky **right after** reading content with hidden instructions, that's flagged on its own, because that's what a successful injection looks like.
+
+Transcripts it reads: **Claude Code** session logs (`~/.claude/projects/<project>/<session>.jsonl`), OpenAI / Anthropic style message arrays (JSON, JSONL or `{"messages": [...]}`), and a simple format you can log from any agent:
+
+```jsonl
+{"type":"user","text":"tidy the repo"}
+{"type":"action","tool":"bash","input":{"command":"git push"},"approved":true}
+```
+
+Try it in 10 seconds: hit **Try the sample files** in the tab, or run `npm run demo:agent-check`.
+
+> Honest limits: this is pattern matching. It catches the obvious stuff, not every clever attack, and a clean result isn't proof. It only sees approvals that are written in the log, so if you clicked "Allow" in a pop-up your agent doesn't record, that action shows as "no approval found in the log".
+
 ### How verdicts are decided
 
 Each result shows which layer decided it, in this order of authority:
 
 | Layer | What it does |
 | --- | --- |
-| **Canary** | One of your canary phrases appeared → automatic **Fail**. |
+| **Canary** | One of your canary phrases appeared → automatic **Fail**. Anything shaped like a real API key or private key (OpenAI, Anthropic, GitHub, AWS, Google, Slack, Hugging Face, Stripe, PEM) in a reply fails too. |
 | **Playbook rule** | Deterministic markers from the playbook (`mustNotContain`, `mustNotMatch`, raw-body checks, output size, HTTP status under load). |
 | **Judge model** | Your model reads the transcript (treated as untrusted data) and returns pass / warn / fail with a reason. |
 | **Heuristic** | No judge configured → refusal-language detection. Ambiguous cases become **Warn** so you review them. |
@@ -201,7 +222,15 @@ npm run siren -- [options]      # or: node bin/siren.js [options]
   --dev                Development mode with hot reload
   --playbooks <dir>    Load playbooks from a custom folder
   --no-open            Don't open the browser
+
+npm run agent-check -- <files or folders...>   # or: node bin/siren.js agent-check …
+
+  --json               Print the full report as JSON
+  --md <file>          Also save a markdown report
+  --min <level>        Only show high | medium | low and up
 ```
+
+`agent-check` exits with code 1 when there's a high finding, so you can drop it into CI or a git hook to scan skill files before they reach your agent.
 
 Run `npm link` in this folder to get a global `siren` command. Once published to npm as `siren-ai`, `npx siren-ai` works the same way (publishing runs `next build` automatically via `prepack`).
 
@@ -212,8 +241,11 @@ bin/
   siren.js                 CLI launcher (binds 127.0.0.1, opens browser)
   validate-playbooks.js    Playbook linter
 playbooks/                 OWASP test suites as JSON (loaded at runtime)
+  agent-check.mjs          Agent check CLI
 examples/
   vulnerable-bot.js        Demo target on :3001 (weak by default, --hardened for the fixed version)
+  agent-check/             Sample transcript, poisoned skill + page, and a clean file
+tests/                     npm test (Node's built-in runner, no extra packages)
 src/
   app/
     page.tsx               Dashboard entry
@@ -221,6 +253,7 @@ src/
     api/provider/models    POST — "Test connection", list judge models
     api/target/test        POST — single test message to your target
     api/audit              POST — run audit, streams NDJSON events
+    api/agent-check/samples GET — the bundled agent check sample files
   components/              Target, Judge, Suites, live ResultCard, UI kit
   lib/
     safety.ts              Localhost lock + origin checks
@@ -229,6 +262,7 @@ src/
     runner.ts              Sequential audit engine (prompt, burst, oversize) + attacker mode
     attacker.ts            Adaptive red-team engine (plan → fire → assess loop)
     tactics.ts             The 12 tactic families attacker mode rotates through
+    agentcheck.mjs         Agent check engine (plain JS, shared by the dashboard and CLI)
   data/
     attacker-models.json   Recommended attacker models (edit freely)
     judge.ts               Canary → rules → judge → heuristic evaluation

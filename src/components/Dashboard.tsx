@@ -6,6 +6,7 @@ import TargetPanel from "./TargetPanel";
 import ProviderPanel from "./ProviderPanel";
 import SuitePanel from "./SuitePanel";
 import AttackerBar from "./AttackerBar";
+import AgentCheckPanel from "./AgentCheckPanel";
 import ResultCard, { type LiveTest } from "./ResultCard";
 import { Button, Card, cx } from "./ui";
 import { checkTargetUrl } from "@/lib/safety";
@@ -84,6 +85,7 @@ function toMarkdown(results: TestResult[], target: TargetConfig, startedAt: stri
 
 export default function Dashboard() {
   const [hydrated, setHydrated] = useState(false);
+  const [view, setView] = useState<"audit" | "agent">("audit");
   const [target, setTarget] = useState<TargetConfig>(DEFAULT_TARGET);
   const [judge, setJudge] = useState<ProviderConfig>(DEFAULT_JUDGE);
   const [attack, setAttack] = useState<AttackConfig>(DEFAULT_ATTACK);
@@ -330,6 +332,26 @@ export default function Dashboard() {
               <p className="text-[11px] text-muted">Local-first AI security bench · OWASP LLM Top 10</p>
             </div>
           </div>
+          <nav className="flex items-center gap-1 rounded-xl border border-line bg-charcoal p-1 text-[12.5px]" aria-label="Siren tools">
+            {(
+              [
+                { id: "audit", label: "App audit" },
+                { id: "agent", label: "Agent check" },
+              ] as const
+            ).map((t) => (
+              <button
+                key={t.id}
+                onClick={() => setView(t.id)}
+                aria-current={view === t.id ? "page" : undefined}
+                className={cx(
+                  "rounded-lg px-3 py-1.5 transition",
+                  view === t.id ? "bg-charcoal-3 font-semibold text-gold" : "text-ink-dim hover:text-ink",
+                )}
+              >
+                {t.label}
+              </button>
+            ))}
+          </nav>
           <div className="ml-auto flex items-center gap-2 text-[11px]">
             <span
               className={cx(
@@ -348,7 +370,12 @@ export default function Dashboard() {
         </div>
       </header>
 
-      <main className="mx-auto grid max-w-[1440px] gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[400px_minmax(0,1fr)]">
+      {/* Both views stay mounted so switching tabs never loses a running audit or a check's results. */}
+      <main className={cx("mx-auto max-w-[1440px] px-4 py-6 sm:px-6", view !== "agent" && "hidden")}>
+        <AgentCheckPanel />
+      </main>
+
+      <main className={cx("mx-auto max-w-[1440px] gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[400px_minmax(0,1fr)]", view === "audit" ? "grid" : "hidden")}>
         <aside className="space-y-6 lg:sticky lg:top-[76px] lg:max-h-[calc(100vh-96px)] lg:overflow-y-auto lg:pr-1 scroll-quiet">
           <TargetPanel value={target} onChange={setTarget} disabled={running} />
           <ProviderPanel value={judge} onChange={setJudge} disabled={running} />

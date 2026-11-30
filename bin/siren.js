@@ -7,6 +7,7 @@
 //   npx siren --port 5000           # custom port (default 4141)
 //   npx siren --playbooks ./rules   # load playbooks from your own folder
 //   npx siren --no-open             # don't open a browser tab
+//   npx siren agent-check <paths>   # scan files / agent transcripts from the terminal (no dashboard)
 
 "use strict";
 
@@ -46,6 +47,12 @@ function parseArgs(argv) {
     --playbooks <dir>    Load playbooks from a custom folder
     --no-open            Don't open the browser automatically
     --version, -v        Print version
+
+  Agent check (no dashboard needed):
+
+    siren agent-check <files or folders...>   Find hidden instructions in pages, docs and
+                                              skill files, and risky agent actions with no
+                                              approval in a transcript. Try --help on it.
 `);
       process.exit(0);
     } else {
@@ -95,6 +102,12 @@ function waitForServer(url, timeoutMs = 90_000) {
 }
 
 function main() {
+  if (process.argv[2] === "agent-check") {
+    // Plain ESM, shares its engine with the dashboard's Agent check tab.
+    const child = spawn(process.execPath, [path.join(__dirname, "agent-check.mjs"), ...process.argv.slice(3)], { stdio: "inherit" });
+    child.on("exit", (code) => process.exit(code ?? 0));
+    return;
+  }
   const args = parseArgs(process.argv.slice(2));
 
   let nextBin;
