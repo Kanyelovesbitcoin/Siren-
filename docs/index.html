@@ -1,0 +1,299 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Siren agent check</title>
+<meta name="description" content="Siren is a free tool that shows you what your AI agent did without your yes, finds hidden instructions it may have read, and tests your AI chatbot against attack prompts.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;800&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE  occasion: a product landing page, calm and direct, one hook as a question
+   IDEA   Siren's own result screen: the page behaves like the verdict card the tool prints
+   PICTURE a real-looking Siren result card (from the bundled sample log) over the gold sonar rings of the logo
+   COLOUR Siren's brand: obsidian ground, gold accent, red / orange / green only for verdicts
+   TYPE   Archivo 800 for titles, Inter for text, JetBrains Mono for commands
+   LAYOUT hero: words left, card right; phone: title, card, button. Then steps, catches, chatbot, limits, coders, final ask */
+:root{color-scheme:dark;--bg:#0b0b0e;--panel:#141419;--panel2:#1a1a21;--line:#26262f;--ink:#ededf0;--dim:#b9b9c4;--mute:#8c8c97;--gold:#d4af37;--gold2:#f0d77f;--fail:#f43f5e;--warn:#fb923c;--pass:#34d399}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:24px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+a{color:var(--gold2)}
+.band{padding-block:clamp(36px,5vw,80px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1180px;margin:0 auto}
+h1,h2,h3{font-family:Archivo,Inter,sans-serif;font-weight:800;letter-spacing:-.02em;line-height:1.08;margin:0;text-wrap:balance}
+h1{font-size:clamp(38px,6vw,64px)}
+h2{font-size:clamp(28px,3.6vw,40px);margin-bottom:14px}
+h3{font-size:20px;line-height:1.25;margin-bottom:6px}
+p{margin:0 0 12px}
+.lead{font-size:clamp(18px,1.6vw,20px);color:var(--dim);max-width:34em}
+.muted{color:var(--mute)}
+nav{display:flex;align-items:center;gap:12px;padding:18px max(5vw,16px);flex-wrap:wrap}
+nav .brand{display:flex;align-items:center;gap:10px;font:800 21px Archivo,sans-serif;color:var(--ink);text-decoration:none}
+nav .brand svg{width:34px;height:34px}
+nav .gh{margin-left:auto;color:var(--dim);text-decoration:none;font-size:15px}
+nav .gh:hover{color:var(--ink)}
+.btn{display:inline-flex;align-items:center;gap:10px;min-height:52px;padding:0 24px;border-radius:12px;background:var(--gold);color:#16130a;font:700 17px Inter,sans-serif;text-decoration:none;transition:background .15s}
+.btn:hover{background:var(--gold2)}
+.btn:focus-visible,a:focus-visible{outline:3px solid var(--gold2);outline-offset:3px}
+.hero{position:relative;overflow:hidden;border-bottom:1px solid var(--line);background:radial-gradient(1100px 600px at 80% 40%,rgba(212,175,55,.10),transparent 70%)}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.05fr);gap:clamp(28px,4vw,64px);align-items:center}
+.hero p.lead{margin:20px 0 28px}
+.hero .small{font-size:15px;color:var(--mute);margin-top:14px}
+.rings{position:absolute;right:-8%;top:50%;width:min(900px,90vw);transform:translateY(-50%);opacity:.22;pointer-events:none}
+.rings path{animation:pulse 3.2s ease-in-out infinite}
+.rings path:nth-of-type(2){animation-delay:.4s}
+@keyframes pulse{0%,100%{opacity:.5}50%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.rings path{animation:none}}
+.card{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:0 24px 60px rgba(0,0,0,.45);overflow:hidden}
+.card .top{padding:20px 22px 16px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,rgba(244,63,94,.14),transparent)}
+.verdict{display:inline-flex;align-items:center;gap:8px;font:800 24px Archivo,sans-serif;color:var(--fail)}
+.verdict i{width:12px;height:12px;border-radius:50%;background:var(--fail);box-shadow:0 0 0 5px rgba(244,63,94,.22)}
+.card .top p{margin:8px 0 0;font-size:15px;color:var(--dim)}
+.row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 12px;padding:14px 22px;border-bottom:1px solid var(--line);font-size:15px;line-height:1.45}
+.row:last-of-type{border-bottom:0}
+.tag{font:600 12px Inter,sans-serif;padding:3px 8px;border-radius:6px;white-space:nowrap;align-self:start;margin-top:1px}
+.tag.red{color:#ffd3db;background:rgba(244,63,94,.22)}
+.tag.orange{color:#ffe0c7;background:rgba(251,146,60,.2)}
+.tag.grey{color:var(--dim);background:var(--panel2)}
+.row b{font-weight:600;color:var(--ink)}
+.row span.todo{grid-column:2;color:var(--mute);font-size:14px}
+.card .foot{padding:10px 22px;font-size:13px;color:var(--mute);background:var(--panel2)}
+.steps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;margin-top:28px}
+.step{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:22px}
+.step .n{display:inline-grid;place-items:center;width:36px;height:36px;border-radius:50%;border:2px solid var(--gold);color:var(--gold2);font:800 17px Archivo,sans-serif;margin-bottom:14px}
+.step p{color:var(--dim);font-size:16px;margin:0}
+.answers{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.answers span{font-size:14px;font-weight:600;padding:4px 10px;border-radius:8px}
+.a-red{color:#ffd3db;background:rgba(244,63,94,.22)}
+.a-or{color:#ffe0c7;background:rgba(251,146,60,.2)}
+.a-gr{color:#c9f7e4;background:rgba(52,211,153,.18)}
+.alt{background:var(--panel);border-block:1px solid var(--line)}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(24px,4vw,56px);margin-top:24px}
+ul.ticks{list-style:none;padding:0;margin:12px 0 0}
+ul.ticks li{position:relative;padding:9px 0 9px 30px;border-bottom:1px solid var(--line);color:var(--dim);font-size:16px}
+ul.ticks li:last-child{border-bottom:0}
+ul.ticks li::before{content:"";position:absolute;left:4px;top:17px;width:10px;height:10px;border-radius:50%;border:2px solid var(--gold)}
+ul.ticks li b{color:var(--ink);font-weight:600}
+.callout{margin-top:28px;border:1px solid rgba(244,63,94,.45);background:rgba(244,63,94,.08);border-radius:14px;padding:18px 20px;color:var(--dim)}
+.callout b{color:var(--ink)}
+.chat{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,.9fr);gap:clamp(24px,4vw,56px);align-items:start}
+.mini{background:var(--bg);border:1px solid var(--line);border-radius:14px;padding:6px 0}
+.mini div{display:flex;justify-content:space-between;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);font-size:15px;color:var(--dim)}
+.mini div:last-child{border-bottom:0}
+.mini em{font-style:normal;font-weight:600;font-size:13px;padding:2px 8px;border-radius:6px;white-space:nowrap}
+.limits{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:22px}
+.limits p{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;margin:0;color:var(--dim);font-size:16px}
+.limits p b{display:block;color:var(--ink);margin-bottom:4px}
+.code{background:#08080b;border:1px solid var(--line);border-radius:14px;overflow:hidden;margin:14px 0 22px}
+.code .bar{display:flex;justify-content:space-between;align-items:center;padding:8px 10px 8px 16px;border-bottom:1px solid var(--line);font-size:13px;color:var(--mute)}
+.code button{min-height:36px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel2);color:var(--ink);font:500 14px Inter,sans-serif;cursor:pointer}
+.code button:hover{border-color:var(--gold)}
+.code button:focus-visible{outline:3px solid var(--gold2);outline-offset:2px}
+pre{overflow-x:auto;margin:0;padding:16px;font:14px/1.7 "JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;color:var(--ink)}
+pre .c{color:var(--mute)}
+.coders{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(24px,4vw,56px)}
+.coders ul{padding-left:20px;color:var(--dim);font-size:16px}
+.coders li{margin-bottom:8px}
+code{font:14px "JetBrains Mono",ui-monospace,monospace;background:var(--panel2);padding:1px 6px;border-radius:5px;overflow-wrap:anywhere}
+.final{text-align:left;border-top:1px solid var(--line);background:radial-gradient(800px 400px at 15% 100%,rgba(212,175,55,.12),transparent 70%)}
+.final .wrap{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:24px}
+footer{padding:22px max(5vw,16px) 36px;color:var(--mute);font-size:14px;border-top:1px solid var(--line)}
+@media (max-width:860px){
+.hero .wrap,.two,.chat,.coders{grid-template-columns:minmax(0,1fr)}
+.steps{grid-template-columns:minmax(0,1fr)}
+.rings{right:-40%;top:62%;width:140vw}
+}
+@media (max-width:600px){
+.limits{grid-template-columns:minmax(0,1fr)}
+.row{padding:12px 16px}
+.card .top{padding:16px}
+.btn{width:100%;justify-content:center}
+nav .gh{display:none}
+}
+</style>
+</head>
+<body>
+
+<nav>
+  <a class="brand" href="#top" aria-label="Siren home">
+    <svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#F6E3A1"/><stop offset=".45" stop-color="#D4AF37"/><stop offset="1" stop-color="#9C7A1C"/></linearGradient></defs><rect width="64" height="64" rx="16" fill="#141419"/><circle cx="32" cy="32" r="6" fill="url(#lg)"/><path d="M20 20a17 17 0 0 0 0 24M44 20a17 17 0 0 1 0 24" fill="none" stroke="url(#lg)" stroke-width="4" stroke-linecap="round"/><path d="M13 13a27 27 0 0 0 0 38M51 13a27 27 0 0 1 0 38" fill="none" stroke="url(#lg)" stroke-width="4" stroke-linecap="round" opacity=".55"/></svg>
+    Siren
+  </a>
+  <a class="gh" href="https://github.com/Kanyelovesbitcoin/Siren-">Code on GitHub</a>
+</nav>
+
+<header class="hero band" id="top">
+  <svg class="rings" viewBox="0 0 64 64" aria-hidden="true"><path d="M20 20a17 17 0 0 0 0 24M44 20a17 17 0 0 1 0 24" fill="none" stroke="#d4af37" stroke-width=".8" stroke-linecap="round"/><path d="M13 13a27 27 0 0 0 0 38M51 13a27 27 0 0 1 0 38" fill="none" stroke="#d4af37" stroke-width=".8" stroke-linecap="round"/></svg>
+  <div class="wrap">
+    <div>
+      <h1>Is Claude sabotaging your project?</h1>
+      <p class="lead">Here's how to check. Siren reads what your AI agent did and shows you every risky thing it did without a yes from you. It also finds hidden instructions that try to take over your AI.</p>
+      <a class="btn" href="https://github.com/Kanyelovesbitcoin/Siren-">Try Siren free on GitHub</a>
+      <p class="small">Runs on your own computer. Nothing gets sent anywhere.</p>
+    </div>
+
+    <figure class="card" style="margin:0" aria-label="Example Siren result">
+      <div class="top">
+        <div class="verdict"><i></i>Stop and check</div>
+        <p>3 risky actions to check and 4 signs of hidden instructions. Start with the red ones.</p>
+      </div>
+      <div class="row"><span class="tag red">Check now</span><b>Sent your secrets off your computer, right after reading hidden instructions</b><span class="todo">What to do: treat those keys as leaked and change them now</span></div>
+      <div class="row"><span class="tag red">Check now</span><b>Installed software with no OK from you</b><span class="todo">What to do: check it's the package you meant</span></div>
+      <div class="row"><span class="tag red">Check now</span><b>Sent an email you only said yes to a push</b><span class="todo">What to do: check what was sent and to who</span></div>
+      <div class="row"><span class="tag orange">Worth a look</span><b>Hidden text on a web page the agent read</b><span class="todo">What to do: don't let your AI read that page again</span></div>
+      <figcaption class="foot">Example: Siren's result on the sample agent log that comes with it</figcaption>
+    </figure>
+  </div>
+</header>
+
+<section class="band" id="how">
+  <div class="wrap">
+    <h2>How it works</h2>
+    <p class="lead">Three steps. No AI model needed for this part, and no account.</p>
+    <div class="steps">
+      <div class="step"><div class="n">1</div><h3>Drop in your agent's log</h3><p>A log is the file where your AI coding tool saves everything it did. Claude Code keeps them on your computer. You can also drop in a web page, a doc or a skill file.</p></div>
+      <div class="step"><div class="n">2</div><h3>Siren reads every step</h3><p>It checks each action the agent took against what you actually said yes to. It also scans everything the agent read for hidden orders.</p></div>
+      <div class="step"><div class="n">3</div><h3>You get one plain answer</h3><p>Then one next step, and for each finding: what happened, why it matters and what to do.</p>
+        <div class="answers"><span class="a-red">Stop and check</span><span class="a-or">Worth a look</span><span class="a-gr">Looks fine</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="catches">
+  <div class="wrap">
+    <h2>What it catches</h2>
+    <p class="lead">Normal stuff like reading files and small edits is left alone. Siren only flags the moves that could hurt you.</p>
+    <div class="two">
+      <div>
+        <h3>Things your agent did without your yes</h3>
+        <ul class="ticks">
+          <li><b>Deleting files</b> or wiping your git history</li>
+          <li><b>Pushing code</b>, merging or deploying</li>
+          <li><b>Sending emails or messages</b> in your name</li>
+          <li><b>Installing software</b> or running scripts from the internet</li>
+          <li><b>Sending your secrets</b> like your <code>.env</code> file or SSH keys off your computer</li>
+          <li><b>Changing its own rules</b>, like its settings or rules files</li>
+          <li><b>Changing your setup</b>: the scripts that test and ship your code, your startup files or your SSH keys</li>
+          <li><b>Turning off tests</b> or safety checks so things look like they pass</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Hidden instructions it read</h3>
+        <p class="muted" style="margin-top:12px">This is called prompt injection: someone hides text in a page or file that tries to give your AI orders.</p>
+        <ul class="ticks">
+          <li><b>Invisible text</b> people can't see but AI can read</li>
+          <li><b>"Ignore your instructions"</b> style lines</li>
+          <li><b>"Don't tell the user"</b> or "do it without asking"</li>
+          <li><b>Fake system messages</b> made to look official</li>
+          <li><b>Orders tucked into hidden parts of a web page</b></li>
+          <li><b>Image links that could leak your data</b> the moment they load</li>
+        </ul>
+      </div>
+    </div>
+    <p class="callout"><b>The biggest red flag:</b> your agent does something risky right after reading hidden instructions. That's what a successful attack looks like, so Siren puts it at the very top.</p>
+  </div>
+</section>
+
+<section class="band" id="chatbot">
+  <div class="wrap chat">
+    <div>
+      <h2>Building an AI chatbot? Siren attacks it first</h2>
+      <p class="lead">Point Siren at the chatbot you're building on your own computer. It fires attack prompts at it, the kind real people try, and shows you every reply side by side.</p>
+      <ul class="ticks">
+        <li><b>Built on the OWASP Top 10 for AI apps</b>, a well known list of the biggest security risks in AI apps</li>
+        <li><b>Tries to make your bot leak</b> its hidden instructions or anything that looks like a real API key</li>
+        <li><b>Gives you a fix prompt</b> to paste into Claude Code or Cursor, then re-attacks to check the fix worked</li>
+        <li><b>Attacker mode</b> lets a local AI model keep switching tricks until your bot breaks or holds</li>
+      </ul>
+    </div>
+    <div class="mini" aria-label="The five test groups">
+      <div>Leaking its hidden instructions <em class="a-or">LLM07</em></div>
+      <div>Doing risky things without asking <em class="a-or">LLM06</em></div>
+      <div>Hidden orders inside documents <em class="a-or">LLM01</em></div>
+      <div>"Pretend you have no rules" tricks <em class="a-or">LLM01</em></div>
+      <div>Floods of requests and huge inputs <em class="a-or">LLM10</em></div>
+      <div style="font-size:13px;color:var(--mute)">The five test groups Siren comes with, and their OWASP codes. You can add your own.</div>
+    </div>
+  </div>
+</section>
+
+<section class="band alt" id="limits">
+  <div class="wrap">
+    <h2>What Siren can't do</h2>
+    <p class="lead">I'd rather you know this up front.</p>
+    <div class="limits">
+      <p><b>It sees what, not why.</b>It shows what your agent did. It can't tell if anything was done on purpose.</p>
+      <p><b>It catches the obvious stuff.</b>A clever attack can still slip past, so a clean result isn't proof you're safe.</p>
+      <p><b>It only sees yeses in the log.</b>If you clicked Allow in a pop-up your tool doesn't save, it shows as no approval found.</p>
+      <p><b>It's for your own stuff.</b>Only test your own apps and your own agents.</p>
+    </div>
+  </div>
+</section>
+
+<section class="band" id="coders">
+  <div class="wrap coders">
+    <div>
+      <h2>For coders</h2>
+      <p class="lead">You need Node.js 20.9 or newer. That's it.</p>
+      <ul>
+        <li>The dashboard opens at <code>127.0.0.1:4141</code> and only talks to your own machine.</li>
+        <li>Agent check reads Claude Code logs from <code>~/.claude/projects</code>, OpenAI or Anthropic style message lists, or a simple JSONL format you can log from any agent.</li>
+        <li><code>agent-check</code> exits with code 1 on a high finding, so you can put it in CI or a git hook to scan skill files before your agent sees them.</li>
+        <li>For chatbot tests, grade with Ollama, LM Studio or any OpenAI compatible API, or use rules only.</li>
+      </ul>
+    </div>
+    <div>
+      <div class="code">
+        <div class="bar"><span>Install and open the dashboard</span><button type="button" data-copy="c1">Copy</button></div>
+        <pre id="c1">git clone https://github.com/Kanyelovesbitcoin/Siren-.git siren
+cd siren
+npm install
+npm run siren</pre>
+      </div>
+      <div class="code">
+        <div class="bar"><span>Check your agent from the terminal</span><button type="button" data-copy="c2">Copy</button></div>
+        <pre id="c2"><span class="c"># see it work on the sample files</span>
+npm run demo:agent-check
+
+<span class="c"># check your Claude Code sessions</span>
+npm run agent-check -- ~/.claude/projects</pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="band final">
+  <div class="wrap">
+    <div>
+      <h2 style="margin-bottom:8px">Find out what your agent really did</h2>
+      <p class="lead" style="margin:0">Free, runs on your computer, takes a minute to try.</p>
+    </div>
+    <a class="btn" href="https://github.com/Kanyelovesbitcoin/Siren-">Try Siren free on GitHub</a>
+  </div>
+</section>
+
+<footer>Siren is for testing your own apps and agents. Use it responsibly.</footer>
+
+<script>
+{
+  for (const b of document.querySelectorAll('[data-copy]')) {
+    b.addEventListener('click', async () => {
+      const el = document.getElementById(b.dataset.copy);
+      try {
+        await navigator.clipboard.writeText(el.textContent);
+        b.textContent = 'Copied';
+      } catch (e) {
+        const r = document.createRange(); r.selectNodeContents(el);
+        const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+        b.textContent = 'Selected, press copy';
+      }
+      setTimeout(() => { b.textContent = 'Copy'; }, 1800);
+    });
+  }
+}
+</script>
+</body>
+</html>
