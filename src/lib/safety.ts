@@ -16,7 +16,7 @@ export interface TargetCheck {
   hostname?: string;
 }
 
-function extraHostsFromEnv(): string[] {
+export function extraHostsFromEnv(): string[] {
   // process.env is only meaningful on the server; on the client this is empty.
   if (typeof process === "undefined" || !process.env) return [];
   return (process.env.SIREN_ALLOWED_HOSTS ?? "")

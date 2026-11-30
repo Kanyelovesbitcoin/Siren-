@@ -39,12 +39,15 @@ export default function TargetPanel({
   value,
   onChange,
   disabled,
+  extraHosts = [],
 }: {
   value: TargetConfig;
   onChange: (next: TargetConfig) => void;
   disabled?: boolean;
+  /** Hosts allowed via SIREN_ALLOWED_HOSTS on the server. */
+  extraHosts?: string[];
 }) {
-  const check = useMemo(() => checkTargetUrl(value.url), [value.url]);
+  const check = useMemo(() => checkTargetUrl(value.url, extraHosts), [value.url, extraHosts]);
   const templateError = useMemo(() => validateTemplate(value.bodyTemplate), [value.bodyTemplate]);
   const [testing, setTesting] = useState(false);
   const [testRes, setTestRes] = useState<TestResponse | null>(null);

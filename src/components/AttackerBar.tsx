@@ -48,8 +48,8 @@ export default function AttackerBar({
           <p className="mt-0.5 text-[12.5px] leading-relaxed text-muted">
             {on ? (
               <>
-                Your model rotates through 12 tactic families (role-play, pretexts, encoding, fake system messages…) per category,
-                grading each reply. A guardrail only passes if it holds against all of them.
+                Your AI tries a different trick on each attempt (role-play, fake developer, encoding, fake system messages…) and grades each
+                reply. A category passes only if your app holds against every trick it tried.
               </>
             ) : (
               <>Run the fixed playbook prompts. Turn this on to let a model probe adaptively instead.</>

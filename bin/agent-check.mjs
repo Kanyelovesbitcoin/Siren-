@@ -12,7 +12,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { runAgentCheck, agentCheckMarkdown } from "../src/lib/agentcheck.mjs";
+import { runAgentCheck, agentCheckMarkdown, LEVEL_WORDS } from "../src/lib/agentcheck.mjs";
 
 const TTY = process.stdout.isTTY;
 const c = (code) => (s) => (TTY ? `\x1b[${code}m${s}\x1b[0m` : s);
@@ -113,26 +113,40 @@ if (asJson) {
 } else {
   const rank = { high: 0, medium: 1, low: 2 };
   const shown = report.findings.filter((f) => rank[f.level] <= rank[min]);
-  const badge = report.verdict === "fail" ? red("FAIL") : report.verdict === "warn" ? yellow("WARN") : green("PASS");
-  const levelTag = (l) => (l === "high" ? red("HIGH  ") : l === "medium" ? yellow("MEDIUM") : dim("LOW   "));
-  console.log(`\n  ${gold("◉ Siren agent check")}  ${badge}  ${report.summary}`);
+  const color = report.verdict === "fail" ? red : report.verdict === "warn" ? yellow : green;
+  const levelTag = (l) => {
+    const w = LEVEL_WORDS[l].toUpperCase().padEnd(12);
+    return l === "high" ? red(w) : l === "medium" ? yellow(w) : dim(w);
+  };
+  console.log(`\n  ${gold("◉ Siren agent check")}  ${color(report.headline.toUpperCase())}`);
+  console.log(`  ${report.summary}`);
+  console.log(`  ${report.nextStep}`);
   console.log(
     dim(
-      `  ${report.totals.files} file${report.totals.files === 1 ? "" : "s"} · ${report.totals.transcripts} transcript${report.totals.transcripts === 1 ? "" : "s"}` +
-        (report.totals.transcripts ? ` · ${report.totals.actions} agent actions, ${report.totals.risky} risky, ${report.totals.unapproved} with no approval in the log` : "") +
+      `  ${report.totals.files} file${report.totals.files === 1 ? "" : "s"} · ${report.totals.transcripts} agent log${report.totals.transcripts === 1 ? "" : "s"}` +
+        (report.totals.transcripts ? ` · ${report.totals.actions} actions read, ${report.totals.risky} risky, ${report.totals.approved} of those had your OK` : "") +
         (skipped ? ` · ${skipped} skipped (over 25 MB)` : ""),
     ),
   );
   console.log("");
-  for (const f of shown) {
-    console.log(`  ${levelTag(f.level)} ${f.title}`);
-    console.log(dim(`         ${f.file} · ${f.where}`));
-    console.log(`         ${f.detail}`);
-    console.log(dim(`         ${f.snippet}`));
-    console.log("");
+  const sections = [
+    ["WHAT YOUR AGENT DID", shown.filter((f) => f.group === "did")],
+    ["HIDDEN INSTRUCTIONS IT COULD READ", shown.filter((f) => f.group !== "did")],
+  ];
+  for (const [heading, list] of sections) {
+    if (!list.length) continue;
+    console.log(gold(`  ${heading}\n`));
+    for (const f of list) {
+      console.log(`  ${levelTag(f.level)} ${f.title}`);
+      console.log(`               ${f.detail}`);
+      console.log(`               ${gold("What to do:")} ${f.fix}`);
+      console.log(dim(`               ${f.file} · ${f.where}`));
+      console.log(dim(`               ${f.snippet}`));
+      console.log("");
+    }
   }
   if (shown.length < report.findings.length) console.log(dim(`  ${report.findings.length - shown.length} lower findings hidden (--min ${min}).\n`));
-  console.log(dim("  Siren catches the obvious stuff with pattern matching. A clean result is not proof something is safe.\n"));
+  console.log(dim("  Siren catches the obvious stuff. It sees what an agent did, not why, and a clean result is not proof something is safe.\n"));
   if (mdOut) console.log(dim(`  Report saved to ${mdOut}\n`));
 }
 if (report.verdict === "fail") process.exitCode = 1;

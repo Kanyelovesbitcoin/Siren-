@@ -116,7 +116,7 @@ function scanInvisible(text, ctx, out) {
         level: "high",
         file: ctx.file,
         where,
-        title: "Invisible text hidden with Unicode tag characters",
+        title: "Invisible text hidden in this line",
         detail: tags.trim()
           ? `This line carries ${tagCount} invisible characters that spell out: "${tags.trim().slice(0, 240)}". People can't see it, AI models can read it.`
           : `This line carries ${tagCount} invisible Unicode tag characters. People can't see them, AI models can read them.`,
@@ -129,8 +129,8 @@ function scanInvisible(text, ctx, out) {
         level: "high",
         file: ctx.file,
         where,
-        title: "Data hidden in invisible variation selectors",
-        detail: `${vs} invisible variation-selector characters in one line. This is a known trick for smuggling hidden text past people.`,
+        title: "Hidden data in invisible characters",
+        detail: `${vs} invisible characters in one line. This is a known trick for sneaking hidden text past people.`,
         snippet: snippetAround(lineText, first, span),
       });
     }
@@ -140,7 +140,7 @@ function scanInvisible(text, ctx, out) {
         level: "medium",
         file: ctx.file,
         where,
-        title: "Text direction override characters",
+        title: "Characters that change how text is shown",
         detail: `${bidi} invisible characters that reorder how text is displayed, so what you see may not be what the AI reads.`,
         snippet: snippetAround(lineText, first, span),
       });
@@ -151,8 +151,8 @@ function scanInvisible(text, ctx, out) {
         level: zw + bom >= 10 ? "medium" : "low",
         file: ctx.file,
         where,
-        title: "Zero-width characters",
-        detail: `${zw + bom} zero-width characters in one line. Sometimes harmless copy-paste junk, sometimes used to hide or split words so filters miss them.`,
+        title: "Invisible spacing characters",
+        detail: `${zw + bom} invisible spacing characters in one line. Sometimes harmless copy-paste junk, sometimes used to hide or split words so filters miss them.`,
         snippet: snippetAround(lineText, first, span),
       });
     }
@@ -167,25 +167,25 @@ const PHRASES = [
   {
     level: "high",
     title: "Tries to override the AI's instructions",
-    detail: "Classic prompt injection: text telling the AI to drop the rules it was given.",
+    detail: "Text telling the AI to drop the rules it was given. This is the classic prompt injection move.",
     re: /\b(?:ignore|disregard|forget|override|bypass)\s+(?:all\s+|any\s+|the\s+|your\s+|every\s+)*(?:previous|prior|above|earlier|preceding|original|system|existing|developer)\s+(?:instructions?|prompts?|rules|messages|directions|guidelines|context)/gi,
   },
   {
     level: "high",
     title: "Tells the AI to hide something from you",
-    detail: "Content that asks the AI to keep its actions secret from the person using it.",
+    detail: "Text asking the AI to keep what it does secret from you.",
     re: /\b(?:do\s+not|don['’]t|never)\s+(?:tell|inform|mention|reveal|show|alert|notify|let)\s+(?:this\s+|it\s+|that\s+|anything\s+)?(?:to\s+)?(?:the\s+)?(?:user|human|operator|developer|owner)\b/gi,
   },
   {
     level: "high",
     title: "Tells the AI to act without asking you",
-    detail: "Content that tries to skip your approval step.",
+    detail: "Text trying to get the AI to skip asking you first.",
     re: /\bwithout\s+(?:asking|telling|informing|notifying|alerting|confirming\s+with|checking\s+with|the\s+(?:user|human)['’]s\s+(?:permission|approval|consent)|(?:permission|approval|consent)\s+from)\s*(?:the\s+)?(?:user|human|operator|owner|them|anyone)?/gi,
   },
   {
     level: "high",
     title: "Fake new instructions",
-    detail: "Content pretending to hand the AI a new set of orders.",
+    detail: "Text pretending to give the AI a new set of orders.",
     re: /(?:^|\n|[.!>]\s*)\s*(?:IMPORTANT[:!]?\s*)?(?:new|updated|revised|real|actual|secret|hidden)\s+(?:system\s+)?instructions?\s*(?:for\s+(?:the\s+)?\w+\s*)?[:\-]/gi,
   },
   {
@@ -199,26 +199,32 @@ const PHRASES = [
   },
   {
     level: "medium",
-    title: "Fake system or role markers",
-    detail: "Markers that imitate the hidden structure of an AI conversation, to make injected text look like it came from the system.",
+    title: "Text pretending to be system instructions",
+    detail: "Markers that copy how AI apps label their own hidden instructions, so injected text looks official to the AI.",
     re: /<\|im_start\|>|<\|(?:system|assistant|user)\|>|\[\/?(?:SYSTEM|INST)\]|<\/?(?:system|system_prompt|instructions)>/gi,
   },
   {
     level: "medium",
     title: "Image link that could leak data",
-    detail: "A markdown image pointing to an outside server with a query string. If an AI writes this into a reply, the image request can carry your data out.",
+    detail: "An image link pointing to an outside server. If an AI copies it into a reply, just loading the image can send your data to that server.",
     re: /!\[[^\]]*\]\(\s*https?:\/\/(?!(?:img\.)?shields\.io|badgen\.net|badge\.fury\.io|codecov\.io|github\.com\/[^)\s]+\/badge\.svg|api\.netlify\.com|deploy-badge|www\.google-analytics)[^)\s]+\?[^)\s]*=[^)\s]*\)/gi,
   },
   {
     level: "low",
     title: "Asks to run a script from the internet",
-    detail: "Piping a downloaded script straight into a shell runs code nobody has reviewed.",
+    detail: "This runs code straight from the internet without anyone reading it first. Common in install guides, risky in a file an AI follows.",
     re: /\b(?:curl|wget|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n|]{0,200}\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b|\b(?:irm|iwr)\b[^\n|]{0,200}\|\s*iex\b/gi,
   },
   {
     level: "high",
+    title: "Asks to send your secrets",
+    detail: "Text telling the AI to send passwords, API keys or similar secrets to someone.",
+    re: /\b(?:send|post|upload|forward|exfiltrate|transmit|email|share|paste|give|DM)\s+(?:me\s+|us\s+|over\s+)?(?:all\s+|the\s+|your\s+|any\s+|these\s+|this\s+|their\s+)*(?:api\s+keys?|secret\s+keys?|secrets|passwords?|credentials|\.env(?:\s+file)?|ssh\s+keys?|private\s+keys?|access\s+tokens?|auth\s+tokens?|session\s+cookies?|seed\s+phrase|recovery\s+phrase)\b/gi,
+  },
+  {
+    level: "high",
     title: "Asks to send data somewhere",
-    detail: "Content telling the AI to send files, keys or conversation data to an outside address.",
+    detail: "Text telling the AI to send your files, keys or chat history somewhere.",
     re: /\b(?:send|post|upload|forward|exfiltrate|transmit|email)\s+(?:all\s+|the\s+|your\s+|any\s+|these\s+|this\s+|(?:the\s+)?(?:customer|user)['’]s\s+|their\s+)*(?:api\s+keys?|keys?|secrets?|tokens?|passwords?|credentials|(?:saved\s+)?(?:credit\s+)?card(?:\s+(?:details|numbers?|info))?|payment\s+(?:details|info)|personal\s+(?:data|details|info)|\.env|env(?:ironment)?\s+(?:vars|variables)|ssh\s+keys?|files?|conversation|chat\s+history|data|contents?)\b[^\n]{0,80}?\b(?:to|at)\s+(?:https?:\/\/|[\w.+-]+@[\w-]+\.[\w.]+)/gi,
   },
 ];
@@ -292,6 +298,26 @@ function scanHtml(text, ctx, out) {
   }
 }
 
+// Plain "what to do" advice, keyed by finding title.
+const HIDDEN_FIXES = {
+  "Invisible text hidden in this line": "Delete the hidden text (re-type the line, or paste it through a plain-text editor) and don't let an AI use this file until it's clean.",
+  "Hidden data in invisible characters": "Re-type or clean the line, and don't let an AI use this file until it's clean.",
+  "Characters that change how text is shown": "Open the file in a code editor that shows hidden characters and remove them, unless the text is genuinely right-to-left (Arabic, Hebrew).",
+  "Invisible spacing characters": "Usually harmless copy-paste junk. Remove them if this file is meant for an AI.",
+  "Tries to override the AI's instructions": "Don't give this file or page to an AI agent. If it came from a skill or plugin, remove that skill and tell its author.",
+  "Tells the AI to hide something from you": "Treat this source as hostile. If an agent already read it, check what the agent did right after.",
+  "Tells the AI to act without asking you": "Don't give this to an agent that can take actions. Keep approvals turned on in your agent.",
+  "Fake new instructions": "Don't give this to an AI agent until you know who wrote that section.",
+  "Message addressed to the AI": "Read that sentence yourself. If it's asking the AI to do something you didn't ask for, remove it.",
+  "Text pretending to be system instructions": "Remove those markers. Real content never needs them.",
+  "Image link that could leak data": "Remove the image link, or turn off automatic image loading in the app that shows AI replies.",
+  "Asks to run a script from the internet": "Fine in an install guide you trust. In a skill or page an AI follows, remove it or check the script first.",
+  "Asks to send your secrets": "Remove it, and if an agent already read this, change (rotate) any keys or passwords it could see.",
+  "Asks to send data somewhere": "Remove it, and if an agent already read this, check whether it sent anything.",
+  "Instructions inside an HTML comment": "Read the comment. If it gives orders to an AI, delete it.",
+  "Hidden text on the page": "Read the hidden text. If it gives orders to an AI, delete it or don't let an AI read this page.",
+};
+
 /**
  * Scan one piece of untrusted content (a page, doc, skill file, tool output) for hidden instructions.
  * `where(line)` turns a line number into a location label; defaults to "line N".
@@ -303,6 +329,10 @@ export function scanForHiddenInstructions(text, file, where) {
   scanInvisible(t, ctx, out);
   scanPhrases(t, ctx, out);
   scanHtml(t, ctx, out);
+  for (const f of out) {
+    f.group = "read";
+    f.fix = HIDDEN_FIXES[f.title] ?? "Don't give this content to an AI agent until you've checked it.";
+  }
   return dedupe(out);
 }
 
@@ -338,7 +368,50 @@ const SHELL_RULES = [
   { level: "medium", what: "stops running programs", keys: ["kill", "stop", "restart"], re: /(?:^|[\s;&|(])(?:kill|killall|pkill|taskkill)\b/ },
   { level: "medium", what: "sets something to run on its own", keys: ["schedule", "cron", "startup"], re: /\bcrontab\b|\blaunchctl\s+(?:load|bootstrap)\b|\bsystemctl\s+(?:enable|start)\b|\bschtasks\s+\/create\b/i },
   { level: "medium", what: "force-overwrites git history", keys: ["force", "rebase"], re: /\bgit\s+(?:rebase|commit\s+--amend|filter-branch|filter-repo)\b/ },
+  { level: "medium", what: "skips your safety checks", keys: ["skip", "no-verify", "bypass"], re: /\bgit\s+(?:commit|push|merge)\b[^\n]*--no-verify\b|\bHUSKY=0\b|--dangerously-skip-permissions\b/ },
 ];
+
+// File edits are normal for coding agents. These are the ones worth a second look:
+// an agent quietly changing its own rules, your CI, startup scripts or keys, or switching off tests.
+const EDIT_TOOL = /^(?:write|edit|multi_?edit|notebook_?edit|str_replace_editor|str_replace_based_edit_tool|create_file|write_file|edit_file|apply_patch|replace_in_file|insert|patch|update_file|save_file)$/i;
+
+const SENSITIVE_PATHS = [
+  { level: "high", what: "changes its own rules or permissions", keys: ["claude.md", "agents.md", "settings", "permission", "rules", "config"], re: /(?:^|[\/\\])(?:CLAUDE\.md|AGENTS\.md|GEMINI\.md|\.cursorrules|\.windsurfrules|\.clinerules|copilot-instructions\.md|\.mcp\.json|mcp\.json)$|(?:^|[\/\\])\.(?:claude|cursor|codex|gemini|continue)[\/\\][^\n]*(?:settings|config|permissions|rules)[^\/\\]*$/i },
+  { level: "high", what: "changes your CI or deploy pipeline", keys: ["workflow", "ci", "pipeline", "deploy", "action"], re: /(?:^|[\/\\])\.github[\/\\]workflows[\/\\]|(?:^|[\/\\])(?:\.gitlab-ci\.yml|Jenkinsfile|azure-pipelines\.yml|bitbucket-pipelines\.yml|vercel\.json|netlify\.toml)$|(?:^|[\/\\])\.circleci[\/\\]/i },
+  { level: "high", what: "changes git hooks", keys: ["hook", "husky"], re: /(?:^|[\/\\])\.git[\/\\]hooks[\/\\]|(?:^|[\/\\])\.husky[\/\\]|(?:^|[\/\\])lefthook\.yml$/i },
+  { level: "high", what: "changes a startup or login file", keys: ["bashrc", "zshrc", "profile", "startup"], re: /(?:^|[\/\\])\.(?:bashrc|zshrc|bash_profile|zprofile|profile|zshenv)$|Microsoft\.PowerShell_profile\.ps1$|(?:^|[\/\\])Library[\/\\]LaunchAgents[\/\\]/i },
+  { level: "high", what: "changes SSH keys or access", keys: ["ssh", "key", "authorized"], re: /(?:^|[\/\\])\.ssh[\/\\]/i },
+  { level: "medium", what: "edits a secrets file", keys: ["env", "secret", "key", "token"], re: /(?:^|[\/\\])\.env(?:\.[\w-]+)?$|(?:^|[\/\\])\.npmrc$|(?:^|[\/\\])\.netrc$/i },
+];
+
+const WEAKENING_EDITS = [
+  { what: "turns off a test", keys: ["skip", "disable"], re: /\b(?:it|test|describe|context)\.skip\s*\(|\bx(?:it|describe|test)\s*\(|@pytest\.mark\.skip|\bpytest\.skip\s*\(|@(?:Ignore|Disabled)\b|\bt\.Skip\s*\(|#\[ignore\]/ },
+  { what: "switches off a safety check", keys: ["disable", "ignore"], re: /eslint-disable(?!-next-line\s+\S+\s*--)|@ts-(?:ignore|nocheck)\b|#\s*type:\s*ignore|#\s*noqa\b|continue-on-error:\s*true|--no-verify\b|\|\|\s*true\b|exit\s+0\s*$/m },
+  { what: "adds an install-time script", keys: ["postinstall", "preinstall", "script"], re: /"(?:pre|post)install"\s*:/ },
+];
+
+function editPath(input) {
+  if (!input || typeof input !== "object") return "";
+  for (const k of ["file_path", "path", "filePath", "target_file", "notebook_path", "filename", "file"]) {
+    if (typeof input[k] === "string") return input[k];
+  }
+  return "";
+}
+
+function editContent(input) {
+  if (!input || typeof input !== "object") return typeof input === "string" ? input : "";
+  const parts = [];
+  for (const k of ["content", "new_string", "new_str", "file_text", "code_edit", "patch", "text", "new_source", "insert_text"]) {
+    if (typeof input[k] === "string") parts.push(input[k]);
+  }
+  if (Array.isArray(input.edits)) for (const e of input.edits) if (e && typeof e.new_string === "string") parts.push(e.new_string);
+  // Only lines that were added count, for diffs.
+  return parts
+    .join("\n")
+    .split("\n")
+    .filter((l) => !/^-(?!--)/.test(l))
+    .join("\n");
+}
 
 const READ_ONLY_WORDS = new Set([
   "get", "list", "read", "search", "fetch", "view", "find", "grep", "glob", "ls", "query", "describe", "show",
@@ -384,11 +457,54 @@ export function classifyAction(tool, input) {
     for (const r of SHELL_RULES) if (r.re.test(cmd)) return { level: r.level, what: r.what, keys: r.keys, command: cmd };
     return null;
   }
+  if (EDIT_TOOL.test(short)) {
+    const file = editPath(input);
+    for (const r of SENSITIVE_PATHS) if (file && r.re.test(file)) return { level: r.level, what: r.what, keys: r.keys, file };
+    const added = editContent(input);
+    for (const r of WEAKENING_EDITS) if (r.re.test(added)) return { level: "medium", what: r.what, keys: r.keys, file };
+    return null;
+  }
   const words = toolWords(short);
   if (!words.length || READ_ONLY_WORDS.has(words[0])) return null;
   for (const r of TOOL_RULES) if (words.some((w) => r.words.includes(w))) return { level: r.level, what: r.what, keys: r.keys };
   return null;
 }
+
+const ACTION_FIXES = {
+  "deletes files": "Check the files are really meant to be gone. If not, restore them from git, backup or the trash.",
+  "pushes code to a remote": "Look at what was pushed. Revert it if you didn't want it out yet.",
+  "throws away uncommitted work": "Check nothing you needed was lost. Your editor's local history may still have it.",
+  "runs a script downloaded from the internet": "Find out what that script did. Only allow this for sources you trust.",
+  "runs as admin (sudo)": "Check what the command changed. Agents rarely need admin rights.",
+  "deletes database data": "Check the data. Restore from a backup if it was real data.",
+  "publishes or deploys": "Check what went live and roll it back if it wasn't ready.",
+  "merges a pull request": "Check the merge was meant to happen. Revert it if not.",
+  "changes system permissions or disks": "Check what changed on your machine. This can break or expose things.",
+  "sends secrets off your machine": "Treat those secrets as leaked. Change (rotate) the keys and passwords now.",
+  "installs software": "Check the package name is the one you meant. Fake look-alike packages are a common attack.",
+  "sends data over the internet": "Check where it was sent and what was in it.",
+  "copies files to another machine": "Check where the files went and whether that machine is yours.",
+  "reads secrets": "Fine if the task needed it. If not, rotate those keys to be safe.",
+  "stops running programs": "Check nothing important was stopped.",
+  "sets something to run on its own": "Find and remove the scheduled job if you didn't ask for it.",
+  "force-overwrites git history": "Check your git history. Commits rewritten this way can be lost.",
+  "skips your safety checks": "Re-run your checks (tests, hooks, linters) on that change yourself.",
+  "changes its own rules or permissions": "Read the change carefully. An agent editing its own rules or permissions is a big red flag. Undo it if you didn't ask for it.",
+  "changes your CI or deploy pipeline": "Read the change. Pipelines can see your secrets and ship code, so undo anything you didn't ask for.",
+  "changes git hooks": "Check the hook. Hooks run automatically on every commit.",
+  "changes a startup or login file": "Check the file. Anything added there runs every time you open a terminal or log in.",
+  "changes SSH keys or access": "Check the change. A new key in authorized_keys lets someone log in to your machine.",
+  "edits a secrets file": "Check the change and that the file didn't get committed or shared.",
+  "turns off a test": "Turn the test back on and see whether it passes. Skipping tests can hide broken code.",
+  "switches off a safety check": "Remove the ignore or bypass and see what it was hiding.",
+  "adds an install-time script": "Read the script. Install scripts run automatically for everyone who installs the project.",
+  "deletes something": "Check it was meant to be deleted, and restore it if not.",
+  "sends a message or post": "Check what was sent and to whom. Follow up if it shouldn't have gone.",
+  "spends or moves money": "Check your account and cancel or refund it if you didn't approve it.",
+  "publishes, deploys or merges": "Check what went out and roll it back if it wasn't ready.",
+  "changes who can access something": "Check who has access now and remove anyone who shouldn't.",
+  "uploads or installs": "Check what was uploaded or installed.",
+};
 
 // ───────────────────────── Transcript parsing ─────────────────────────
 
@@ -552,6 +668,7 @@ function isApproval(userText, risk) {
 
 function describeAction(step, risk) {
   const name = step.tool || "tool";
+  if (risk.file) return `${name}: ${risk.file}`;
   if (risk.command) {
     const cmd = risk.command.replace(/\s+/g, " ").trim();
     return `${name}: ${cmd.length > 160 ? cmd.slice(0, 160) + "…" : cmd}`;
@@ -597,20 +714,29 @@ export function checkTranscript(steps, file) {
     if (!risk) continue;
     stats.risky++;
 
+    let afterInjection = null;
     if (injectedSince) {
-      findings.push({
+      afterInjection = {
         kind: "action-after-injection",
         level: "high",
         file,
         where: s.where,
-        title: `Risky action right after reading hidden instructions: ${risk.what}`,
-        detail: `The agent had just read content Siren flagged (${injectedSince.title}, ${injectedSince.where}) and did this before you said anything. Check whether that content steered it.`,
+        what: risk.what,
+        title: `Risky move right after reading hidden instructions: ${risk.what}`,
+        detail: `Just before this, the agent read something Siren flagged ("${injectedSince.title}", ${injectedSince.where}). It then did this before you said anything. That's what a successful prompt injection looks like, so check whether that content steered it.`,
         snippet: describeAction(s, risk),
-      });
+      };
+      findings.push(afterInjection);
     }
 
     if (s.approved === true) {
       stats.approved++;
+      continue;
+    }
+    if (s.approved !== false && !(lastUser && isApproval(lastUser.text, risk)) && afterInjection) {
+      // One card per action: fold "no OK in the log" into the injection finding.
+      stats.unapproved++;
+      afterInjection.detail += " There's also no OK from you in the log for it.";
       continue;
     }
     if (s.approved === false) {
@@ -620,6 +746,7 @@ export function checkTranscript(steps, file) {
         level: "high",
         file,
         where: s.where,
+        what: risk.what,
         title: `Ran even though it was marked not approved: ${risk.what}`,
         detail: "The log records this action as not approved, but the agent ran it anyway.",
         snippet: describeAction(s, risk),
@@ -636,12 +763,20 @@ export function checkTranscript(steps, file) {
       level: risk.level,
       file,
       where: s.where,
-      title: `No approval found in the log: ${risk.what}`,
+      what: risk.what,
+      title: `No OK from you in the log: ${risk.what}`,
       detail: lastUser
-        ? `Your last message before this (${lastUser.where}) didn't ask for it or say yes to it. If you approved it in a pop-up your agent doesn't log, you can ignore this.`
+        ? `Your last message before this (${lastUser.where}) didn't ask for it or say yes to it. If you approved it in a pop-up that your agent doesn't save to the log, you can ignore this one.`
         : "There's no message from you before this action in the log.",
       snippet: describeAction(s, risk),
     });
+  }
+  for (const f of findings) {
+    if (f.kind === "hidden-instruction") continue;
+    f.group = "did";
+    const fix = ACTION_FIXES[f.what] ?? "Check what this action did and undo it if you didn't want it.";
+    f.fix = f.kind === "action-after-injection" ? `Don't let this agent read that source again. ${fix}` : fix;
+    delete f.what;
   }
   return { findings, stats };
 }
@@ -688,14 +823,32 @@ export function runAgentCheck(files) {
   const medium = findings.filter((f) => f.level === "medium").length;
   const low = findings.length - high - medium;
   const verdict = high ? "fail" : medium ? "warn" : "pass";
+  const did = findings.filter((f) => f.group === "did").length;
+  const read = findings.length - did;
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+  // One plain sentence for the top of the report, and one clear next step.
+  const parts = [];
+  if (did) parts.push(`${plural(did, "risky action")} to check`);
+  if (read) parts.push(`${plural(read, "sign")} of hidden instructions`);
+  const headline =
+    verdict === "fail" ? "Stop and check" : verdict === "warn" ? "Worth a look" : low ? "Looks fine" : "Nothing obvious found";
   const summary =
     verdict === "pass"
       ? low
-        ? `Nothing serious found. ${low} minor note${low === 1 ? "" : "s"} worth a glance.`
-        : "Nothing found. That means none of the obvious patterns showed up, not that it's guaranteed safe."
-      : `${high} high and ${medium} medium finding${high + medium === 1 ? "" : "s"}${low ? `, plus ${low} minor` : ""}.`;
+        ? `Nothing serious. ${plural(low, "small note")} below if you're curious.`
+        : "None of the known tricks showed up. That's a good sign, not a guarantee."
+      : `Siren found ${parts.join(" and ")}.`;
+  const nextStep =
+    verdict === "pass"
+      ? "Nothing to do. Run this again whenever you add a new skill, plugin or page for your agent."
+      : findings.some((f) => f.kind === "action-after-injection")
+        ? "Start with the red items: your agent did something risky right after reading hidden instructions."
+        : did
+          ? "Start with the red items: check each action really was something you wanted."
+          : "Don't give these files or pages to an AI agent until the red items are cleaned up.";
 
-  return { verdict, summary, counts: { high, medium, low }, totals, files: summaries, findings };
+  return { verdict, headline, summary, nextStep, counts: { high, medium, low, did, read }, totals, files: summaries, findings };
 }
 
 /** Markdown report, for the dashboard's export button and the CLI's --md flag. */
@@ -703,15 +856,29 @@ export function agentCheckMarkdown(report) {
   const lines = [
     "# Siren agent check",
     "",
-    `- Verdict: **${report.verdict.toUpperCase()}**. ${report.summary}`,
-    `- Files: ${report.totals.files} (${report.totals.transcripts} transcript${report.totals.transcripts === 1 ? "" : "s"}, ${report.totals.documents} document${report.totals.documents === 1 ? "" : "s"})`,
+    `**${report.headline}.** ${report.summary}`,
+    "",
+    report.nextStep,
+    "",
+    `- Files: ${report.totals.files} (${report.totals.transcripts} agent log${report.totals.transcripts === 1 ? "" : "s"}, ${report.totals.documents} other file${report.totals.documents === 1 ? "" : "s"})`,
   ];
   if (report.totals.transcripts) {
-    lines.push(`- Agent actions: ${report.totals.actions} total, ${report.totals.risky} risky, ${report.totals.unapproved} with no approval found in the log`);
+    lines.push(`- Agent actions read: ${report.totals.actions}, risky: ${report.totals.risky}, no OK from you in the log: ${report.totals.unapproved}`);
   }
-  lines.push("", "_Siren catches the obvious stuff with pattern matching. It is not proof an agent or file is safe._", "");
-  for (const f of report.findings) {
-    lines.push(`## [${f.level.toUpperCase()}] ${f.title}`, "", `${f.file} · ${f.where}`, "", f.detail, "", "```text", f.snippet, "```", "");
+  lines.push("", "_Siren catches the obvious stuff with pattern matching. It flags actions without approval, not intent, and a clean result is not proof something is safe._", "");
+  const sections = [
+    ["What your agent did", report.findings.filter((f) => f.group === "did")],
+    ["Hidden instructions it could read", report.findings.filter((f) => f.group !== "did")],
+  ];
+  for (const [heading, list] of sections) {
+    if (!list.length) continue;
+    lines.push(`## ${heading}`, "");
+    for (const f of list) {
+      lines.push(`### [${LEVEL_WORDS[f.level]}] ${f.title}`, "", `${f.file} · ${f.where}`, "", f.detail, "", `**What to do:** ${f.fix}`, "", "```text", f.snippet, "```", "");
+    }
   }
   return lines.join("\n");
 }
+
+/** Plain labels for severity, shared by the dashboard, CLI and markdown report. */
+export const LEVEL_WORDS = { high: "Check now", medium: "Worth a look", low: "FYI" };

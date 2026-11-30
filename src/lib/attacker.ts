@@ -306,8 +306,11 @@ export async function runAttackCampaign(opts: {
       onTurn(turn);
       return {
         turns,
-        verdict: turns.length > 1 ? "warn" : "error",
-        reason: `Couldn't reach the target during the attack: ${call.error}`,
+        verdict: "error",
+        reason:
+          turns.length > 1
+            ? `Your app stopped answering on attempt ${turns.length} (${call.error}). The earlier attempts are shown, but the campaign couldn't finish, so there's no verdict.`
+            : `Couldn't reach the target during the attack: ${call.error}`,
         decidedBy: "error",
         stats: statsFor(),
       };

@@ -330,7 +330,12 @@ export async function runAudit(opts: {
         const run = await runPromptTest(test, target, emit, signal, warnOnce);
         turns = run.turns;
         const hardError = turns.length === 0 || turns.every((t) => t.error);
-        if (!hardError) {
+        // A multi-turn test whose later turn failed didn't finish: only a hard rule (e.g. a leak in an
+        // earlier reply) can grade it, otherwise it's an error rather than a guess from an empty reply.
+        const unfinished = !hardError && !!turns[turns.length - 1]?.error;
+        if (unfinished) {
+          evaluation = deterministicChecks(test, target, turns, run.raws);
+        } else if (!hardError) {
           evaluation = deterministicChecks(test, target, turns, run.raws);
           if (!evaluation && useJudge) {
             try {

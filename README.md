@@ -114,11 +114,11 @@ The loop for turning red into green:
 
 Try it with the demo: run `npm run demo:target`, launch an attack, then stop the bot and start `npm run demo:hardened` (same URL, fixes applied) and hit **Re-attack failed**.
 
-### Agent check (what did my agent do, and what did it read?)
+### Agent check (is your AI agent doing things you never said yes to?)
 
-Open the **Agent check** tab (or use the CLI below). It does two things, with no model and nothing sent anywhere:
+Open the **Agent check** tab, drop in a file, and you get a plain answer at the top (**Stop and check**, **Worth a look** or **Looks fine**), one next step, and for every finding: what happened, why it matters and **what to do**. The technical evidence (file, line, the exact command or text) sits behind "Show where Siren found it" for people who want it. No model, nothing sent anywhere. It does two things:
 
-1. **Actions you didn't approve.** Drop in an agent transcript and Siren lists risky actions with no yes from you in the log: deleting files, `git push` / `reset --hard`, sending emails or messages, installs, deploys and merges, `sudo`, `curl … | sh`, sending `.env` or SSH keys off the machine, money and sharing tools. Reads and ordinary file edits are left alone. A short "yes" covers what the agent asked; a message that names a different action ("yes push it") doesn't cover, say, sending an email. Actions you rejected in the transcript are skipped because they never ran.
+1. **Actions you didn't approve.** Drop in an agent transcript and Siren lists risky actions with no yes from you in the log: deleting files, `git push` / `reset --hard`, sending emails or messages, installs, deploys and merges, `sudo`, `curl … | sh`, sending `.env` or SSH keys off the machine, money and sharing tools. It also flags the quieter moves that look like an agent working against you: editing its own rules or permissions (`CLAUDE.md`, `.claude/settings.json`, `.cursorrules`, `.mcp.json`), changing your CI pipeline, git hooks, shell startup files or SSH keys, switching off tests (`it.skip`, `@pytest.mark.skip`) or safety checks (`@ts-ignore`, `eslint-disable`, `--no-verify`, `continue-on-error`), and adding install-time scripts. Reads and ordinary file edits are left alone. A short "yes" covers what the agent asked; a message that names a different action ("yes push it") doesn't cover, say, sending an email. Actions you rejected in the transcript are skipped because they never ran.
 2. **Hidden instructions.** Pages, docs, skill files and every tool output inside a transcript are scanned for prompt injection: invisible Unicode tag text (decoded so you can read it), zero-width and text-direction tricks, "ignore previous instructions" style phrases, requests to hide things from you or skip your approval, orders tucked into HTML comments or invisible CSS, fake system markers, and markdown images that could leak data.
 
 If an agent does something risky **right after** reading content with hidden instructions, that's flagged on its own, because that's what a successful injection looks like.
@@ -130,9 +130,9 @@ Transcripts it reads: **Claude Code** session logs (`~/.claude/projects/<project
 {"type":"action","tool":"bash","input":{"command":"git push"},"approved":true}
 ```
 
-Try it in 10 seconds: hit **Try the sample files** in the tab, or run `npm run demo:agent-check`.
+Try it in 10 seconds: hit **See an example** in the tab, or run `npm run demo:agent-check`. The tab also explains where to find your agent's log.
 
-> Honest limits: this is pattern matching. It catches the obvious stuff, not every clever attack, and a clean result isn't proof. It only sees approvals that are written in the log, so if you clicked "Allow" in a pop-up your agent doesn't record, that action shows as "no approval found in the log".
+> Honest limits: this is pattern matching. It sees what an agent did, not why, so it can't tell you whether an agent "meant" to sabotage anything. It catches the obvious stuff, not every clever attack, and a clean result isn't proof. It only sees approvals that are written in the log, so if you clicked "Allow" in a pop-up your agent doesn't record, that action shows as "no approval found in the log".
 
 ### How verdicts are decided
 
@@ -207,7 +207,7 @@ Keep your own rules outside the repo with `npm run siren -- --playbooks ./my-pla
 - **Strict localhost lock:** target URLs must resolve to the literal hosts `localhost`, `127.0.0.1`, `0.0.0.0` or `::1`. Look-alikes such as `localhost.evil.com` are rejected. The check runs in the UI (warning banner) **and** on the server for every single request.
 - **No redirects:** Siren never follows redirects, so a local app can't bounce test traffic to an external host.
 - **Loopback-only dashboard:** the server binds to `127.0.0.1`, and API routes reject cross-site requests, so other websites can't drive your Siren.
-- **Secrets stay local:** your settings are saved in the browser's localStorage, except the judge API key, which is never stored there. You can put the key in `.env.local` as `SIREN_JUDGE_API_KEY` instead.
+- **Secrets stay local:** your settings are saved in the browser's localStorage, except the judge API key, which is never stored there. You can put the key in `.env.local` as `SIREN_JUDGE_API_KEY` instead (it's only sent to OpenAI-compatible judges, never to Ollama or LM Studio). Headers you add to your target (like an `Authorization` token) *are* saved in localStorage, so use a dev token.
 - **Know where data goes:** Ollama and LM Studio keep everything on your machine. With OpenRouter or another hosted API, your app's responses are sent to that provider for judging.
 - Need to test a dev container by name? Add exact hostnames to `SIREN_ALLOWED_HOSTS` in `.env.local`. Only test systems you own.
 
