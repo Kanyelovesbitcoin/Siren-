@@ -1289,8 +1289,8 @@ export default function Dashboard() {
             {streamed && !running && (
               <p className="flex gap-2.5 rounded-xl border border-warn/35 bg-warn/[0.07] px-4 py-3 text-[14px] leading-relaxed text-ink-dim">
                 <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-warn" />
-                Your chatbot sends its answers in small pieces. Siren can miss a secret that is split between two pieces, so read the
-                replies marked Safe yourself too.
+                Your chatbot sends its answers in small pieces, in a way I can't put back together. I can miss a secret that is split between
+                two pieces, so read the replies marked Safe yourself too.
               </p>
             )}
 

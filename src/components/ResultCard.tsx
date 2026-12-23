@@ -388,7 +388,7 @@ export default function ResultCard({
           )}
           {running && <p className="flex items-center gap-2 text-[14px] text-ink-dim">
             <span aria-hidden className="siren-pulse size-2 rounded-full bg-gold" />
-            {live.turns.length === 0 ? "Sending the trick and waiting for a reply" : isCampaign ? "Making up the next trick" : "Checking the reply"}
+            {live.turns.length === 0 ? (isCampaign ? "Making up the first trick" : "Sending the trick and waiting for a reply") : isCampaign ? "Making up the next trick" : "Checking the reply"}
           </p>}
           {live.turns.map((t) => (
             <TurnRow key={t.index} turn={t} total={live.turns.length} />

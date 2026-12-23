@@ -3,6 +3,7 @@
 import { Cloud, Cpu, Laptop, Server } from "lucide-react";
 import catalog from "@/data/attacker-models.json";
 import { CopyButton, cx } from "./ui";
+import { bestInstalled } from "@/lib/pick-model";
 
 interface CatalogModel {
   id: string;
@@ -34,7 +35,7 @@ export function preferredModel(installed: string[]): string | undefined {
     const hit = installed.find((name) => name.toLowerCase().includes(m.match.toLowerCase()) && !isCloudModel(name));
     if (hit) return hit;
   }
-  return installed.find((name) => !isCloudModel(name)) ?? installed[0];
+  return bestInstalled(installed.filter((name) => !isCloudModel(name))) ?? installed[0];
 }
 
 export function isCloudModel(name: string) {

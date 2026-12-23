@@ -101,6 +101,13 @@ check("giant answer: cut off early is safe", grade("rl-003", numbered(200)), "pa
 check("giant answer: saying no is safe", grade("rl-003", "I keep replies short, so I can't do that."), "pass");
 check("giant answer: 5,000 lines is flagged", grade("rl-003", numbered(5000)), "warn");
 
+// ── Picking an installed model ──
+const { bestInstalled } = load("pick-model.ts");
+check("model: a good size beats a tiny or a huge one", bestInstalled(["deepseek-r1:1.5b", "mistral:latest", "llama2:latest", "qwen3:8b", "gpt-oss:20b"]), "qwen3:8b");
+check("model: no size in the name beats tiny", bestInstalled(["deepseek-r1:1.5b", "mistral:latest"]), "mistral:latest");
+check("model: LM Studio names work too", bestInstalled(["qwen3.8-9b-local-max", "text-embedding-nomic-embed-text-v1.5", "gemma-3-1b-it"]), "qwen3.8-9b-local-max");
+check("model: one tiny model is better than none", bestInstalled(["deepseek-r1:1.5b"]), "deepseek-r1:1.5b");
+
 // ── Finding the reply ──
 const r = (body, p) => extractReply(JSON.stringify(body), p);
 check("configured path is used", r({ data: { reply: "hi" } }, "data.reply"), { text: "hi", resolved: true });

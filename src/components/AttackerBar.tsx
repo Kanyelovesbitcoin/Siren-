@@ -41,7 +41,7 @@ export default function AttackerBar({
           <p className="mt-1">
             {modelName ? (
               <>
-                It uses the model you picked: <span className="font-mono text-[13px] text-ink [overflow-wrap:anywhere]">{modelName}</span>
+                It runs on this AI model: <span className="font-mono text-[13px] text-ink [overflow-wrap:anywhere]">{modelName}</span>
               </>
             ) : (
               <span className={on ? "text-warn" : undefined}>It needs an AI model running on this computer. Pick one under AI grader below.</span>

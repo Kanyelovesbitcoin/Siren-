@@ -116,7 +116,7 @@ export default function RunProgress({
                 </span>
                 <p className="min-w-0 rounded-2xl rounded-tl-sm bg-charcoal-3 px-3.5 py-2.5 [overflow-wrap:anywhere] text-ink">
                   <span className="sr-only">Siren says: </span>
-                  {current.says ? shorten(current.says, 220) : "The helper AI is making up a trick"}
+                  {current.says ? shorten(current.says, 220) : waited > 3 ? `The helper AI is making up a trick (${waited} seconds)` : "The helper AI is making up a trick"}
                 </p>
               </div>
               <div className="flex items-start justify-end gap-2.5">
@@ -131,7 +131,9 @@ export default function RunProgress({
                     ? "It sent back an error"
                     : current.reply
                       ? shorten(current.reply, 220)
-                      : waited > 3
+                      : !current.says
+                        ? "Waiting for the trick"
+                        : waited > 3
                         ? `Waiting for the chatbot to answer (${waited} seconds)`
                         : "Thinking…"}
                 </p>
