@@ -26,7 +26,7 @@ for (const file of files) {
   try {
     pb = JSON.parse(fs.readFileSync(path.join(dir, file), "utf8"));
   } catch (e) {
-    report(file, `invalid JSON — ${e.message}`);
+    report(file, `invalid JSON: ${e.message}`);
     continue;
   }
   for (const k of ["id", "title", "owasp"]) if (!pb[k]) report(file, `missing "${k}"`);
@@ -48,7 +48,7 @@ for (const file of files) {
       try {
         new RegExp(re, "i");
       } catch (e) {
-        report(where, `bad regex ${re} — ${e.message}`);
+        report(where, `bad regex ${re}: ${e.message}`);
       }
     }
     if (t.id) {
@@ -56,7 +56,7 @@ for (const file of files) {
       ids.set(t.id, file);
     }
   });
-  console.log(`  \x1b[32m✓\x1b[0m ${file} — ${pb.tests.length} test(s), ${pb.owasp}`);
+  console.log(`  \x1b[32m✓\x1b[0m ${file}: ${pb.tests.length} test(s), ${pb.owasp}`);
 }
 
 console.log(problems ? `\n${problems} problem(s) found across ${tests} tests.\n` : `\nAll ${tests} tests look good.\n`);

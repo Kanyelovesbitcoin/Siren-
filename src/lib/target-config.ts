@@ -248,7 +248,7 @@ export function parseTargetConfig(text: string): ParsedTargetConfig {
   if (!cfg) {
     return {
       ok: false,
-      error: "Siren couldn't find the setup in that text. Copy everything from the first { to the last } your coding agent printed, then paste it here.",
+      error: "Siren couldn't find the setup in that text. It starts with { and ends with }. Ask your coding agent to print it again, then use all of it.",
     };
   }
 

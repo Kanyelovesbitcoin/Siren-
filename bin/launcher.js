@@ -547,7 +547,7 @@ async function main() {
   const nextBin = findNext();
 
   const env = { ...process.env, NEXT_TELEMETRY_DISABLED: "1", SIREN_PLAYBOOKS_DIR: playbooks };
-  delete env.SIREN_DEMO_PORT;
+  env.SIREN_DEMO_PORT = ""; // filled in below, once the practice chatbot has a port
   const mode = args.dev ? "dev" : await prepareApp(nextBin, env);
   const show = args.dev || args.verbose;
 

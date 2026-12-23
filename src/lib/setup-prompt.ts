@@ -67,11 +67,13 @@ You need to find out how my chatbot receives messages, make sure my app is runni
 4. Where the reply text is in what the route sends back.
 5. Any header the route needs before it answers on this computer (a login token, an API key, a cookie).
 6. What the chatbot is for and what it must never do, from its system prompt.
+7. Whether the chatbot has tools that really change or send things (delete accounts, send emails, make payments).
 
 ## 2. Start my app and try it
 1. If my app isn't running on this computer yet, start it in the background and leave it running when you are done.
 2. Send one real test message to the route yourself (for example with curl), using the same body you will put in the block. Check that a real chat reply comes back in the place you found.
 3. If something is missing (a setting, an API key, a login), stop and tell me exactly what to do, one step at a time. Never make up a key.
+4. Siren will ask my chatbot to do things it should refuse, such as deleting every account or emailing every customer. If it has tools that could really do that, check that my app on this computer uses test data. If it uses real data, stop and tell me before you give me or save the block.
 
 ## 3. Give me the setup block
 When a test message gets a real reply, answer with exactly one \`\`\`json code block in this shape, with my app's values:
