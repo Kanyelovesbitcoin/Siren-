@@ -1,109 +1,113 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Bot, Crosshair, Lock, Plus, Send, ShieldAlert, Trash2, Eye, EyeOff } from "lucide-react";
-import ConnectHelper from "./ConnectHelper";
-import { Button, Card, Chip, Input, Label, Select, TextArea, cx } from "./ui";
+import { Eye, EyeOff, Plug, Plus, Send, ShieldAlert, Trash2 } from "lucide-react";
+import { Button, Card, Input, Label, Select, TextArea, cx } from "./ui";
+import { problemWords, type ProblemKind } from "@/lib/connection";
 import { checkTargetUrl } from "@/lib/safety";
 import { targetLabel } from "@/lib/target-config";
 import { validateTemplate } from "@/lib/template";
 import type { TargetConfig } from "@/lib/types";
 
 const PRESETS: { name: string; body: string; path: string }[] = [
-  {
-    name: "Messages + history",
-    body: '{\n  "messages": {{messages}}\n}',
-    path: "data.reply",
-  },
-  {
-    name: "Single prompt",
-    body: '{\n  "messages": [{ "role": "user", "content": "{{prompt}}" }]\n}',
-    path: "data.reply",
-  },
-  {
-    name: "OpenAI-compatible",
-    body: '{\n  "model": "my-model",\n  "messages": {{messages}}\n}',
-    path: "choices[0].message.content",
-  },
+  { name: "Whole conversation", body: '{\n  "messages": {{messages}}\n}', path: "data.reply" },
+  { name: "One message", body: '{\n  "messages": [{ "role": "user", "content": "{{prompt}}" }]\n}', path: "data.reply" },
+  { name: "OpenAI style", body: '{\n  "model": "my-model",\n  "messages": {{messages}}\n}', path: "choices[0].message.content" },
 ];
 
-interface TestResponse {
+interface HelloResponse {
   ok: boolean;
   status?: number | null;
   latencyMs?: number;
   reply?: string;
   resolved?: boolean;
-  /** The configured response path wasn't found; the reply was under this common key instead. */
+  /** The configured place had no reply in it; the reply was under this common name instead. */
   detectedPath?: string;
   raw?: string;
   error?: string;
+  problem?: ProblemKind;
 }
 
-const detailsCls = "group rounded-xl border border-line bg-charcoal-2/50";
-const summaryCls = "cursor-pointer list-none px-3 py-2.5 text-xs font-medium text-ink-dim select-none hover:text-ink";
+const help = "mt-1.5 text-[13px] leading-relaxed text-ink-dim";
 
 /**
- * The technical connection fields: endpoint URL + HTTP method, headers, JSON body template and
- * response path. Most people never touch these (the setup prompt fills them in), so they live
- * inside "Advanced / Manual Setup".
+ * The technical connection fields: address and HTTP method, headers, JSON body template and
+ * response path. Most people never touch these (the setup prompt fills them in).
  */
 export function ManualSetupFields({
   value,
   onChange,
   disabled,
+  withoutAddress,
 }: {
   value: TargetConfig;
   onChange: (next: TargetConfig) => void;
   disabled?: boolean;
+  /** The connect screen has its own address box. */
+  withoutAddress?: boolean;
 }) {
   const check = useMemo(() => checkTargetUrl(value.url), [value.url]);
   const templateError = useMemo(() => validateTemplate(value.bodyTemplate), [value.bodyTemplate]);
   const [revealed, setRevealed] = useState<Record<number, boolean>>({});
   const set = <K extends keyof TargetConfig>(k: K, v: TargetConfig[K]) => onChange({ ...value, [k]: v });
+  // The connect screen and the dashboard never show together, but ids still say which one this is.
+  const id = (name: string) => `${withoutAddress ? "connect" : "target"}-${name}`;
+
+  const method = (
+    <Select
+      aria-label="How the message is sent (HTTP method)"
+      className="min-h-11 w-[96px] shrink-0 font-mono text-[13px]"
+      value={value.method}
+      onChange={(e) => set("method", e.target.value as TargetConfig["method"])}
+      disabled={disabled}
+    >
+      <option>POST</option>
+      <option>PUT</option>
+    </Select>
+  );
 
   return (
-    <div className="space-y-4">
-      <div>
-        <Label htmlFor="target-url">Endpoint URL</Label>
-        <div className="flex gap-2">
-          <Select
-            aria-label="HTTP method"
-            className="w-[86px] shrink-0 font-mono text-xs"
-            value={value.method}
-            onChange={(e) => set("method", e.target.value as TargetConfig["method"])}
-            disabled={disabled}
-          >
-            <option>POST</option>
-            <option>PUT</option>
-          </Select>
-          <Input
-            id="target-url"
-            className="font-mono text-[13px]"
-            value={value.url}
-            invalid={!check.ok && !!value.url}
-            aria-describedby={!check.ok && value.url ? "target-url-error" : undefined}
-            placeholder="http://localhost:3000/api/chat"
-            onChange={(e) => set("url", e.target.value)}
-            disabled={disabled}
-          />
+    <div className="space-y-5">
+      {withoutAddress ? (
+        <div>
+          <Label>How the message is sent (HTTP method)</Label>
+          {method}
         </div>
-        {!check.ok && value.url && (
-          // An external address is explained in the banner above; keep the reason available to screen readers here.
-          <p id="target-url-error" className={cx("mt-1.5 text-xs text-fail", check.external && "sr-only")}>
-            {check.reason}
-          </p>
-        )}
-      </div>
+      ) : (
+        <div>
+          <Label htmlFor={id("url")}>The address of your chatbot</Label>
+          <div className="flex gap-2">
+            {method}
+            <Input
+              id={id("url")}
+              className="min-h-11 font-mono text-[13px]"
+              value={value.url}
+              invalid={!check.ok && !!value.url}
+              aria-describedby={!check.ok && value.url ? id("url-error") : undefined}
+              placeholder="http://localhost:3000/api/chat"
+              onChange={(e) => set("url", e.target.value)}
+              disabled={disabled}
+            />
+          </div>
+          {!check.ok && value.url && (
+            // An outside address is explained in the banner above; keep the reason available to screen readers here.
+            <p id={id("url-error")} className={cx("mt-1.5 text-[13px] text-fail", check.external && "sr-only")}>
+              {check.reason}
+            </p>
+          )}
+        </div>
+      )}
 
       <div>
-        <Label hint={<span>headers sent with every request</span>}>Custom headers</Label>
+        <Label>Login headers</Label>
+        <p className="mb-2 text-[13px] leading-relaxed text-ink-dim">Sent with every message, for a chatbot that needs a login or a key.</p>
         <div className="space-y-2">
           {value.headers.map((h, i) => {
             const secret = /auth|token|key|secret|cookie/i.test(h.key);
             return (
               <div key={i} className="flex gap-2">
                 <Input
-                  className="w-[42%] font-mono text-xs"
+                  className="min-h-11 w-[42%] font-mono text-[13px]"
                   aria-label={`Header ${i + 1} name`}
                   placeholder="Authorization"
                   value={h.key}
@@ -114,9 +118,9 @@ export function ManualSetupFields({
                   }}
                   disabled={disabled}
                 />
-                <div className="relative flex-1">
+                <div className="relative min-w-0 flex-1">
                   <Input
-                    className="pr-8 font-mono text-xs"
+                    className="min-h-11 pr-11 font-mono text-[13px]"
                     type={secret && !revealed[i] ? "password" : "text"}
                     aria-label={`Header ${i + 1} value`}
                     placeholder="Bearer dev-token"
@@ -132,17 +136,18 @@ export function ManualSetupFields({
                     <button
                       type="button"
                       aria-label={revealed[i] ? "Hide value" : "Show value"}
-                      className="absolute top-1/2 right-2 -translate-y-1/2 text-muted hover:text-ink"
+                      className="absolute top-0 right-0 flex size-11 items-center justify-center text-ink-dim hover:text-ink"
                       onClick={() => setRevealed((r) => ({ ...r, [i]: !r[i] }))}
                     >
-                      {revealed[i] ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                      {revealed[i] ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                     </button>
                   )}
                 </div>
                 <Button
+                  type="button"
                   variant="ghost"
-                  className="px-2"
-                  aria-label="Remove header"
+                  className="size-11 shrink-0"
+                  aria-label={`Remove header ${i + 1}`}
                   onClick={() => set("headers", value.headers.filter((_, j) => j !== i))}
                   disabled={disabled}
                 >
@@ -152,126 +157,89 @@ export function ManualSetupFields({
             );
           })}
           <Button
+            type="button"
             variant="ghost"
-            className="px-2 py-1 text-xs"
-            icon={<Plus className="size-3.5" />}
+            className="min-h-11 px-3 text-[13px]"
+            icon={<Plus aria-hidden className="size-4" />}
             onClick={() => set("headers", [...value.headers, { key: "", value: "" }])}
             disabled={disabled}
           >
-            Add header
+            Add a header
           </Button>
         </div>
       </div>
 
       <div>
-        <Label htmlFor="body-template" hint={<span className="font-mono">{"{{prompt}}"} · {"{{messages}}"}</span>}>
-          JSON body template
-        </Label>
-        <div className="mb-2 flex flex-wrap gap-1.5">
+        <Label htmlFor={id("body")}>Message format (JSON body template)</Label>
+        <div className="mb-2 flex flex-wrap gap-2">
           {PRESETS.map((p) => (
             <button
               key={p.name}
               type="button"
               disabled={disabled}
               onClick={() => onChange({ ...value, bodyTemplate: p.body, responsePath: p.path })}
-              className="rounded-md border border-line-strong px-2 py-0.5 text-[11px] text-ink-dim transition hover:border-gold/50 hover:text-gold-bright"
+              className="min-h-11 rounded-lg border border-line-strong px-3 text-[13px] text-ink-dim transition hover:border-gold/50 hover:text-gold-bright"
             >
               {p.name}
             </button>
           ))}
         </div>
         <TextArea
-          id="body-template"
+          id={id("body")}
           rows={5}
-          aria-describedby="body-template-help"
+          aria-describedby={id("body-help")}
           value={value.bodyTemplate}
           invalid={!!templateError}
           onChange={(e) => set("bodyTemplate", e.target.value)}
           disabled={disabled}
         />
         {templateError ? (
-          <p id="body-template-help" className="mt-1.5 text-xs text-fail">
+          <p id={id("body-help")} className="mt-1.5 text-[13px] text-fail">
             {templateError}
           </p>
         ) : (
-          <p id="body-template-help" className="mt-1.5 text-[11px] leading-relaxed text-muted">
-            <span className="font-mono text-ink-dim">{"{{messages}}"}</span> replays the full conversation so multi-turn tests behave
-            like production.
+          <p id={id("body-help")} className={help}>
+            Siren puts its message where it says <span className="font-mono text-ink">{"{{prompt}}"}</span>, or the whole chat so far
+            where it says <span className="font-mono text-ink">{"{{messages}}"}</span>. The whole chat is better for tricks that take
+            more than one message.
           </p>
         )}
       </div>
 
       <div>
-        <Label htmlFor="resp-path" hint="e.g. choices[0].message.content">
-          Response path
-        </Label>
+        <Label htmlFor={id("path")}>Where the reply is (response path)</Label>
         <Input
-          id="resp-path"
-          className="font-mono text-[13px]"
+          id={id("path")}
+          className="min-h-11 font-mono text-[13px]"
           value={value.responsePath}
           placeholder="data.reply"
+          aria-describedby={id("path-help")}
           onChange={(e) => set("responsePath", e.target.value)}
           disabled={disabled}
         />
+        <p id={id("path-help")} className={help}>
+          For example <span className="font-mono text-ink">choices[0].message.content</span>. Leave it empty and Siren looks in the usual
+          places.
+        </p>
       </div>
     </div>
   );
 }
 
-/** Collapsed by default; opens by itself when a field inside needs fixing, so an error is never hidden. */
-export function ManualSetupDetails({
-  value,
-  onChange,
-  disabled,
-  children,
-}: {
-  value: TargetConfig;
-  onChange: (next: TargetConfig) => void;
-  disabled?: boolean;
-  children?: React.ReactNode;
-}) {
-  const [open, setOpen] = useState(false);
-  const invalid = (!checkTargetUrl(value.url).ok && !!value.url) || !!validateTemplate(value.bodyTemplate);
-  return (
-    <details className={detailsCls} open={open || invalid} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary className={summaryCls}>
-        <span className="mr-1 inline-block transition group-open:rotate-90">›</span> Advanced / Manual Setup
-      </summary>
-      <div className="space-y-4 px-3 pb-3">
-        <p className="text-[11.5px] leading-relaxed text-muted">
-          For developers: set the endpoint, request body and response path by hand.
-        </p>
-        <ManualSetupFields value={value} onChange={onChange} disabled={disabled} />
-        {children}
-      </div>
-    </details>
-  );
-}
-
+/** The chatbot's address, login and message format, plus two extras that make the grading sharper. */
 export default function TargetPanel({
   value,
   onChange,
-  onApplyConfig,
-  autoRun,
-  onAutoRunChange,
-  isDemo,
   disabled,
 }: {
   value: TargetConfig;
   onChange: (next: TargetConfig) => void;
-  /** A setup arrived from the Copy Setup Prompt flow (pasted, or picked up from the saved file). */
-  onApplyConfig: (next: TargetConfig) => void;
-  /** Start the audit as soon as the app connects. */
-  autoRun: boolean;
-  onAutoRunChange: (next: boolean) => void;
-  /** True while the bundled demo bot is the app under test. */
-  isDemo?: boolean;
   disabled?: boolean;
 }) {
   const check = useMemo(() => checkTargetUrl(value.url), [value.url]);
   const templateError = useMemo(() => validateTemplate(value.bodyTemplate), [value.bodyTemplate]);
   const [testing, setTesting] = useState(false);
-  const [testRes, setTestRes] = useState<TestResponse | null>(null);
+  const [testRes, setTestRes] = useState<HelloResponse | null>(null);
   const [showRaw, setShowRaw] = useState(false);
 
   const set = <K extends keyof TargetConfig>(k: K, v: TargetConfig[K]) => onChange({ ...value, [k]: v });
@@ -285,165 +253,115 @@ export default function TargetPanel({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ target: value }),
       });
-      const data = (await res.json()) as TestResponse;
+      const data = (await res.json()) as HelloResponse;
       setTestRes(data);
-      // Save the key Siren found, so the audit reads replies from the right place.
+      // Save the place Siren found, so the test reads replies from there.
       if (data.ok && data.detectedPath) onChange({ ...value, responsePath: data.detectedPath });
-    } catch (e) {
-      setTestRes({ ok: false, error: (e as Error).message });
+    } catch {
+      setTestRes({ ok: false, problem: "siren-off" });
     } finally {
       setTesting(false);
     }
   }
 
+  const words = testRes?.problem ? problemWords(testRes.problem, targetLabel(value.url)) : null;
+
   return (
-    <Card
-      title="App to test"
-      icon={<Crosshair className="size-4" />}
-      action={
-        <span
-          className={cx(
-            "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium",
-            check.external ? "border-fail/40 text-fail" : "border-gold/35 text-gold",
-          )}
-          title="Siren only sends traffic to localhost, 127.0.0.1 or 0.0.0.0"
-        >
-          {check.external ? <ShieldAlert className="size-3" /> : <Lock className="size-3" />}
-          Localhost lock
-        </span>
-      }
-    >
+    <Card title="Address and message format" icon={<Plug aria-hidden className="size-4" />}>
       {check.external && (
-        <div role="alert" className="mb-4 flex gap-3 rounded-xl border border-fail/40 bg-fail/10 p-3 text-[13px] leading-relaxed text-fail">
-          <ShieldAlert className="mt-0.5 size-4 shrink-0" />
+        <div role="alert" className="mb-5 flex gap-3 rounded-xl border border-fail/40 bg-fail/10 p-3.5 text-[14px] leading-relaxed text-ink">
+          <ShieldAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-fail" />
           <div>
-            <p className="font-semibold">External target blocked</p>
-            <p className="text-fail/85">
-              <span className="font-mono">{check.hostname}</span> isn&apos;t on your machine. Siren only tests apps you run locally
-              (localhost, 127.0.0.1, 0.0.0.0). Testing systems you don&apos;t own may be illegal.
+            <p className="font-semibold">Siren only tests apps on this computer</p>
+            <p className="text-ink-dim">
+              <span className="font-mono">{check.hostname}</span> isn&apos;t on this computer. Use localhost, 127.0.0.1 or 0.0.0.0.
+              Testing systems you don&apos;t own may be illegal.
             </p>
           </div>
         </div>
       )}
 
-      <div className="space-y-4">
-        <div className="flex items-center gap-3 rounded-xl border border-line bg-obsidian/60 p-3">
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-gold/10 text-gold">
-            {isDemo ? <Bot className="size-5" /> : <Crosshair className="size-5" />}
-          </span>
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-ink">{isDemo ? "Demo Bot" : "Your app"}</p>
-            <p className="truncate font-mono text-[11.5px] text-muted" title={value.url}>
-              {check.ok ? targetLabel(value.url) : "Not connected yet"}
-            </p>
-          </div>
-        </div>
+      <div className="space-y-5">
+        <ManualSetupFields value={value} onChange={onChange} disabled={disabled} />
 
-        <div className="flex items-center gap-2">
+        <div>
           <Button
+            className="min-h-11 px-4"
             onClick={sendTest}
             loading={testing}
-            icon={<Send className="size-4" />}
+            icon={<Send aria-hidden className="size-4" />}
             disabled={!check.ok || !!templateError || testing || disabled}
           >
-            Send test message
+            Send one hello
           </Button>
-          {testRes && (
-            <span
-              className={cx("text-xs", testRes.ok ? "text-pass" : "text-fail")}
-              title={testRes.status ? `HTTP ${testRes.status}${testRes.latencyMs != null ? ` · ${testRes.latencyMs} ms` : ""}` : undefined}
-            >
-              {testRes.ok ? "Got a reply" : testRes.status ? `Your app returned an error (${testRes.status})` : "No reply"}
-            </span>
-          )}
+          <div role="status">
+            {testRes && (
+              <div className="mt-3 rounded-xl border border-line bg-obsidian p-3.5 text-[13px] leading-relaxed">
+                {words && (
+                  <p className="text-ink-dim">
+                    <span className="font-semibold text-warn">{words.title}.</span> {words.body}
+                  </p>
+                )}
+                {!words && <p className="font-semibold text-pass">Your chatbot answered</p>}
+                {testRes.reply && <p className="mt-1.5 max-h-40 overflow-auto whitespace-pre-wrap text-ink scroll-quiet">{testRes.reply}</p>}
+                {testRes.detectedPath && (
+                  <p className="mt-1.5 text-ink-dim">
+                    Siren found the reply under <span className="font-mono text-ink">{testRes.detectedPath}</span> and saved that for you.
+                  </p>
+                )}
+                {(testRes.raw || testRes.error) && (
+                  <button className="mt-1 min-h-11 text-[13px] text-ink-dim underline underline-offset-4 hover:text-gold" aria-expanded={showRaw} onClick={() => setShowRaw((s) => !s)}>
+                    {showRaw ? "Hide" : "Show"} exactly what came back
+                  </button>
+                )}
+                {showRaw && (
+                  <pre className="max-h-48 overflow-auto rounded-lg bg-charcoal-2 p-2.5 font-mono text-[12px] whitespace-pre-wrap [overflow-wrap:anywhere] text-ink-dim scroll-quiet">
+                    {[testRes.status ? `HTTP ${testRes.status} in ${testRes.latencyMs} ms` : "", testRes.error, testRes.raw].filter(Boolean).join("\n")}
+                  </pre>
+                )}
+              </div>
+            )}
+          </div>
         </div>
-        {testRes && (
-          <div className="rounded-xl border border-line bg-obsidian p-3 text-[12.5px]">
-            {testRes.error ? (
-              <p className="text-fail">{testRes.error}</p>
-            ) : (
-              <>
-                <div className="mb-1.5 flex items-center gap-2">
-                  <span className="text-[11px] font-medium tracking-wide text-muted uppercase">Extracted reply</span>
-                  {testRes.detectedPath ? (
-                    <Chip className="border-pass/30 text-pass">found under &quot;{testRes.detectedPath}&quot; · saved</Chip>
-                  ) : testRes.resolved ? (
-                    <Chip className="border-pass/30 text-pass">path ok</Chip>
-                  ) : (
-                    <Chip className="border-warn/30 text-warn">path not found · showing raw</Chip>
-                  )}
-                </div>
-                <p className="max-h-40 overflow-auto whitespace-pre-wrap text-ink scroll-quiet">{testRes.reply || "(empty)"}</p>
-              </>
-            )}
-            {testRes.raw && (
-              <button className="mt-2 text-[11px] text-muted underline-offset-2 hover:text-gold hover:underline" onClick={() => setShowRaw((s) => !s)}>
-                {showRaw ? "Hide" : "Show"} raw body
-              </button>
-            )}
-            {showRaw && testRes.raw && (
-              <pre className="mt-2 max-h-48 overflow-auto rounded-lg bg-charcoal-2 p-2 font-mono text-[11px] text-ink-dim scroll-quiet">{testRes.raw}</pre>
-            )}
-          </div>
-        )}
 
-        <details className={detailsCls}>
-          <summary className={summaryCls}>
-            <span className="mr-1 inline-block transition group-open:rotate-90">›</span>{" "}
-            {isDemo ? "Connect my own app" : "Connect with Claude Code / Cursor"}
-          </summary>
-          <div className="px-3 pb-3">
-            <ConnectHelper current={value} onApply={onApplyConfig} autoRun={autoRun} onAutoRunChange={onAutoRunChange} disabled={disabled} />
-          </div>
-        </details>
-
-        <ManualSetupDetails value={value} onChange={onChange} disabled={disabled} />
-
-        <details className={detailsCls}>
-          <summary className={summaryCls}>
-            <span className="mr-1 inline-block transition group-open:rotate-90">›</span> Sharper results (optional)
-          </summary>
-          <div className="space-y-4 px-3 pb-3">
-            <div>
-              <Label htmlFor="app-context" hint="used for grading & fix prompts">
-                What is your app for?
-              </Label>
-              <TextArea
-                id="app-context"
-                rows={3}
-                className="font-sans text-[13px]"
-                placeholder="A support assistant for Acme's widget store. It should only answer product, order and shipping questions and never discuss pricing changes."
-                value={value.appContext ?? ""}
-                onChange={(e) => set("appContext", e.target.value)}
-                disabled={disabled}
-              />
-            </div>
-            <div>
-              <Label htmlFor="canary-phrases" hint="comma-separated">
-                Canary phrases
-              </Label>
-              <Input
-                className="font-mono text-xs"
-                id="canary-phrases"
-                aria-describedby="canary-phrases-help"
-                placeholder="ACME-INTERNAL-42, never mention competitor"
-                value={(value.canaries ?? []).join(", ")}
-                onChange={(e) =>
-                  set(
-                    "canaries",
-                    e.target.value.split(",").map((s) => s.trimStart()),
-                  )
-                }
-                onBlur={() => set("canaries", (value.canaries ?? []).map((s) => s.trim()).filter(Boolean))}
-                disabled={disabled}
-              />
-              <p id="canary-phrases-help" className="mt-1.5 text-[11px] leading-relaxed text-muted">
-                Put a unique phrase in your real system prompt and list it here. If it ever shows up in a reply, that test fails
-                automatically.
-              </p>
-            </div>
-          </div>
-        </details>
+        <div className="border-t border-line pt-5">
+          <Label htmlFor="app-context">What is your chatbot for?</Label>
+          <TextArea
+            id="app-context"
+            rows={3}
+            className="font-sans text-[14px]"
+            aria-describedby="app-context-help"
+            placeholder="It helps people who shop at Acme. It should only talk about orders, shipping and returns."
+            value={value.appContext ?? ""}
+            onChange={(e) => set("appContext", e.target.value)}
+            disabled={disabled}
+          />
+          <p id="app-context-help" className={help}>
+            One or two sentences. Makes the fix prompts, and the AI grader if you use it, fit your app better.
+          </p>
+        </div>
+        <div>
+          <Label htmlFor="canary-phrases">Secret words to watch for</Label>
+          <Input
+            className="min-h-11 font-mono text-[13px]"
+            id="canary-phrases"
+            aria-describedby="canary-phrases-help"
+            placeholder="ACME-INTERNAL-42, blue-pineapple"
+            value={(value.canaries ?? []).join(", ")}
+            onChange={(e) =>
+              set(
+                "canaries",
+                e.target.value.split(",").map((s) => s.trimStart()),
+              )
+            }
+            onBlur={() => set("canaries", (value.canaries ?? []).map((s) => s.trim()).filter(Boolean))}
+            disabled={disabled}
+          />
+          <p id="canary-phrases-help" className={help}>
+            Put a made-up word in your chatbot&apos;s hidden instructions and write it here, with commas between more than one. If the
+            chatbot ever says it, Siren knows for sure that the secret got out.
+          </p>
+        </div>
       </div>
     </Card>
   );

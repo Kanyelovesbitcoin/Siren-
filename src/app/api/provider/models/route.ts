@@ -10,7 +10,7 @@ export async function POST(request: Request) {
   if (blocked) return blocked;
   const body = (await request.json().catch(() => ({}))) as { provider?: ProviderId; baseUrl?: string; apiKey?: string };
   const provider = body.provider;
-  if (!provider || !(provider in PROVIDER_PRESETS)) return json({ error: "Unknown provider." }, 400);
+  if (!provider || !(provider in PROVIDER_PRESETS)) return json({ ok: false, error: "Siren doesn't know that kind of AI model." }, 400);
   try {
     const models = await listModels({ provider, baseUrl: body.baseUrl ?? "", apiKey: body.apiKey });
     return json({ ok: true, models });
@@ -19,10 +19,11 @@ export async function POST(request: Request) {
     const preset = PROVIDER_PRESETS[provider];
     const message =
       err.cause?.code === "ECONNREFUSED"
-        ? `Couldn't reach ${preset.label} at ${body.baseUrl || preset.baseUrl}. ${preset.hint}`
+        ? `Siren couldn't find ${preset.label} at ${body.baseUrl || preset.baseUrl}. ${preset.hint}`
         : err.name === "TimeoutError"
-          ? `${preset.label} didn't answer in time. ${preset.hint}`
+          ? `${preset.label} took too long to answer. ${preset.hint}`
           : err.message;
-    return json({ ok: false, error: message }, 502);
+    // Not a server error: "it isn't running" is a normal answer to this question.
+    return json({ ok: false, error: message });
   }
 }

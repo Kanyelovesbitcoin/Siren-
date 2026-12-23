@@ -1,5 +1,5 @@
 {
-  "_readme": "Recommended attacker/judge models shown in Siren's Judge panel. Edit freely: 'match' is the text Siren looks for in your installed model names. tier: laptop | desktop | workstation | cloud. status: ready | cloud | pending. Last checked Nov 2026.",
+  "_readme": "Good models for the AI grader and attacker mode, shown under 'No model yet? See some good ones'. Edit freely: 'match' is the text Siren looks for in your installed model names. tier: laptop | desktop | workstation | cloud. status: ready | cloud | pending. Last checked Nov 2026.",
   "models": [
     {
       "id": "qwen3.8-27b",
@@ -7,11 +7,11 @@
       "family": "Qwen",
       "pull": "ollama pull qwen3.8:27b",
       "match": "qwen3.8",
-      "size": "~17 GB (Q4)",
+      "size": "about 17 GB to download",
       "tier": "desktop",
       "status": "ready",
       "recommended": true,
-      "note": "Best all-round pick: creative attacks and reliable JSON grading. Needs Ollama 0.32.12+ and about 24 GB of RAM/VRAM."
+      "note": "The best all-round pick. It comes up with creative tricks and grades reliably. Needs Ollama 0.32.12 or newer and about 24 GB of memory."
     },
     {
       "id": "glm-4.7-flash",
@@ -19,10 +19,10 @@
       "family": "GLM",
       "pull": "ollama pull glm-4.7-flash",
       "match": "glm-4.7-flash",
-      "size": "~19 GB (Q4)",
+      "size": "about 19 GB to download",
       "tier": "desktop",
       "status": "ready",
-      "note": "Fast and follows Siren's JSON format well. The best GLM you can run fully offline today."
+      "note": "Fast, and good at answering the way Siren needs. The best GLM model you can run fully on your own computer today."
     },
     {
       "id": "deepseek-r1-14b",
@@ -30,10 +30,10 @@
       "family": "DeepSeek",
       "pull": "ollama pull deepseek-r1:14b",
       "match": "deepseek-r1",
-      "size": "~9 GB (14B) · ~20 GB (32B)",
+      "size": "about 9 GB to download (14B), or 20 GB (32B)",
       "tier": "laptop",
       "status": "ready",
-      "note": "Older, but runs on most machines. It thinks out loud before answering; Siren strips that automatically. Use deepseek-r1:32b if you have the memory."
+      "note": "Older, but it runs on most machines. It thinks out loud before it answers, and Siren cuts that part off for you. Use deepseek-r1:32b if you have the memory."
     },
     {
       "id": "glm-5.3-flash",
@@ -41,10 +41,10 @@
       "family": "GLM",
       "pull": "ollama pull glm-5.3-flash:cloud",
       "match": "glm-5.3-flash",
-      "size": "320B MoE",
+      "size": "320B, too big for most home computers",
       "tier": "cloud",
       "status": "cloud",
-      "note": "Ollama only offers a cloud tag, so your app's replies are sent to Ollama's servers. Local GGUF builds exist but need a workstation."
+      "note": "Ollama only offers this one online, so your chatbot's answers are sent to Ollama's servers. There are versions you can download, but they need a huge computer."
     },
     {
       "id": "glm-5.3",
@@ -52,10 +52,10 @@
       "family": "GLM",
       "pull": "ollama pull glm-5.3:cloud",
       "match": "glm-5.3:",
-      "size": "744B MoE",
+      "size": "744B, too big for most home computers",
       "tier": "cloud",
       "status": "cloud",
-      "note": "Flagship GLM. Cloud tag on Ollama; local quants start around 239 GB."
+      "note": "The biggest GLM. It runs online through Ollama, so your chatbot's answers are sent there. The smallest version you can download is about 239 GB."
     },
     {
       "id": "deepseek-v4-flash",
@@ -63,10 +63,10 @@
       "family": "DeepSeek",
       "pull": "ollama pull deepseek-v4-flash:cloud",
       "match": "deepseek-v4",
-      "size": "284B MoE (13B active)",
+      "size": "284B, too big for most home computers",
       "tier": "cloud",
       "status": "cloud",
-      "note": "Official Ollama tag is cloud-only. To run it locally on a big workstation: ollama run hf.co/unsloth/DeepSeek-V4-Flash-GGUF:UD-Q4_K_XL"
+      "note": "Ollama only offers this one online, so your chatbot's answers are sent there. To run it on your own huge computer: ollama run hf.co/unsloth/DeepSeek-V4-Flash-GGUF:UD-Q4_K_XL"
     },
     {
       "id": "inkling-2-mini",
@@ -75,10 +75,10 @@
       "pull": "",
       "lmstudioSearch": "Inkling 2 Mini GGUF",
       "match": "inkling",
-      "size": "26B MoE",
+      "size": "26B",
       "tier": "desktop",
       "status": "pending",
-      "note": "Released Nov 20, 2026 by Thinking Machines (Apache 2.0). Ollama/LM Studio support for its new architecture wasn't confirmed yet. Search LM Studio for a GGUF and load it once one appears."
+      "note": "Released Nov 20, 2026 by Thinking Machines (Apache 2.0). When I last checked, it wasn't confirmed to work in Ollama or LM Studio yet. Search LM Studio for it and load it once it shows up."
     },
     {
       "id": "inkling-2-small",
@@ -87,10 +87,10 @@
       "pull": "",
       "lmstudioSearch": "Inkling 2 Small GGUF",
       "match": "inkling-2-small",
-      "size": "594B MoE · ~172 GB at 1-bit",
+      "size": "594B, about 172 GB at its smallest",
       "tier": "workstation",
       "status": "pending",
-      "note": "Open weights, but even the smallest quant needs a multi-GPU workstation, and older llama.cpp builds don't recognise the inkling2 architecture."
+      "note": "Free to download, but even the smallest version needs a huge computer with several graphics cards, and older versions of llama.cpp can't open it."
     }
   ]
 }

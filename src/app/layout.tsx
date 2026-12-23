@@ -2,8 +2,8 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Siren · Local AI Security Bench",
-  description: "Stress-test your localhost AI endpoints against the OWASP Top 10 for LLM Applications.",
+  title: "Siren · A fire drill for your chatbot",
+  description: "Send your own chatbot the tricks attackers use, see what gets through and get a prompt to fix each problem. Runs on your computer.",
   icons: { icon: "/siren.svg" },
 };
 
