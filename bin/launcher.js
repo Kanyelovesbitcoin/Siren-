@@ -18,6 +18,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const http = require("node:http");
 const net = require("node:net");
+const dns = require("node:dns").promises;
 const util = require("node:util");
 const buildStamp = require("./build-stamp.js");
 
@@ -333,12 +334,16 @@ function needsInstall() {
   });
 }
 
-function explainInstallProblem(output) {
+/** Can this computer look up the place the parts come from? */
+const isOffline = () => dns.lookup("registry.npmjs.org").then(() => false, () => true);
+
+async function explainInstallProblem(output) {
   if (/ENOSPC/.test(output)) return ["Your disk is full, so Siren couldn't finish downloading.", `free up about 1 GB, then ${startAgain}.`];
   if (/CERT|SELF_SIGNED|UNABLE_TO_(VERIFY|GET)/.test(output)) {
     return ["Something on this network is blocking the download.", `try another network, like your phone's hotspot, then ${startAgain}.`];
   }
-  if (/ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENETUNREACH|network/i.test(output)) {
+  // npm doesn't always say that the internet was the problem, so look for ourselves too.
+  if ((await isOffline()) || /ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENETUNREACH/.test(output)) {
     return ["Siren couldn't reach the internet to download its parts.", `check your internet, then ${startAgain}. It only needs the internet for this first part.`];
   }
   if (/EACCES|EPERM|EBUSY|EROFS/.test(output)) {
@@ -347,20 +352,23 @@ function explainInstallProblem(output) {
       `close other Siren windows and code editors, or move the whole Siren folder to your Desktop, then ${startAgain}.`,
     ];
   }
-  return ["The download stopped before it finished.", `${startAgain}. That fixes it most of the time.`];
+  return ["The download stopped before it finished.", `check that your internet works, then ${startAgain}.`];
 }
 
 async function install() {
   const command = fs.existsSync(path.join(root, "package-lock.json")) ? "npm ci" : "npm install";
+  // With no internet npm would keep trying for over a minute, so ask it to try once. It still gets that
+  // one try, because an office network can need a proxy that only npm knows about.
+  const patience = (await isOffline()) ? "--fetch-retries=0" : "--fetch-retries=3 --fetch-retry-mintimeout=2000 --fetch-retry-maxtimeout=15000";
   // One fixed string, nothing from the user in it. Windows can only run npm through a shell.
   const result = await step("Downloading the parts Siren needs", () =>
-    runQuietly(`${command} --include=dev --no-audit --no-fund --loglevel=error`, [], {
+    runQuietly(`${command} --include=dev --no-audit --no-fund --loglevel=error ${patience}`, [], {
       shell: true,
       env: { ...process.env, NPM_CONFIG_UPDATE_NOTIFIER: "false" },
     }),
   );
   if (result.ok) return;
-  problem(...explainInstallProblem(result.output));
+  problem(...(await explainInstallProblem(result.output)));
   if (logReady) console.error(logHint());
   process.exit(1);
 }
@@ -413,15 +421,15 @@ function openBrowser(url) {
   }
 }
 
-/** True once the address answers. Gives up when `stop()` says so. */
-function waitForServer(url, stop, timeoutMs = 90_000) {
+/** True once the address answers with a working page. Gives up when `stop()` says so. */
+function waitForServer(url, stop, { timeoutMs = 90_000, anyAnswer = false } = {}) {
   const started = Date.now();
   return new Promise((resolve) => {
     const look = () => {
       if (stop() || Date.now() - started > timeoutMs) return resolve(false);
       const req = http.get(url, (res) => {
         res.resume();
-        resolve(true);
+        resolve(anyAnswer || res.statusCode < 500);
       });
       req.on("error", () => setTimeout(look, 150));
       // The first page in --dev mode is compiled while we wait, so be patient.
@@ -557,7 +565,8 @@ async function main() {
     port = await choosePort(args.port, [demoPort]);
     dashboard = startDashboard(nextBin, mode, port, env, show);
     const child = dashboard;
-    up = await waitForServer(`http://127.0.0.1:${port}/`, () => stopping || child.exitCode !== null || child.signalCode !== null);
+    // With --dev, show a page with an error in it too: that's what the person is working on.
+    up = await waitForServer(`http://127.0.0.1:${port}/`, () => stopping || child.exitCode !== null || child.signalCode !== null, { anyAnswer: args.dev });
     if (up || stopping || !/EADDRINUSE/.test(child.lastOutput)) break;
   }
   if (stopping) return;
@@ -575,9 +584,10 @@ async function main() {
   };
   if (dashboard.exitCode !== null || dashboard.signalCode !== null) onDashboardExit();
   dashboard.on("exit", onDashboardExit);
-  if (demoPort) await waitForServer(`http://127.0.0.1:${demoPort}/`, () => stopping, 10_000);
+  if (demoPort) await waitForServer(`http://127.0.0.1:${demoPort}/`, () => stopping, { timeoutMs: 10_000 });
   if (stopping) return;
   releaseLock();
+  process.title = "Siren"; // the server renames the window to its own name
 
   const url = `http://127.0.0.1:${port}`;
   const openUrl = args.pickDemo ? `${url}/?demo=1&demoPort=${demoPort}` : url;

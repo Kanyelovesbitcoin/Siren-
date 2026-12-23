@@ -1,5 +1,14 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+// Without this, a stray package-lock.json in a parent folder (Downloads, for example) makes Next.js
+// treat that whole folder as the project. Installed as a package, Next.js really does live further up.
+const root = here.split(path.sep).includes("node_modules") ? {} : { turbopack: { root: here }, outputFileTracingRoot: here };
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  ...root,
   reactStrictMode: true,
   poweredByHeader: false,
   images: { unoptimized: true },
