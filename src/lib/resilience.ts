@@ -48,15 +48,15 @@ export function haltReason(block: Blockage, host: string, retryAfterMs?: number 
   if (block.kind === "rate-limited") {
     const wait =
       retryAfterMs && retryAfterMs > 0 ? `wait about ${Math.ceil(retryAfterMs / 1000)} seconds` : "wait a minute or two";
-    return `Your app is rate-limiting Siren (HTTP 429). Restart your local app to reset its rate limit, or ${wait} before re-testing.`;
+    return `Your chatbot asked me to slow down (HTTP 429), so I stopped. Restart your chatbot, or ${wait}, then test again.`;
   }
   const detail = block.detail ?? "";
   if (/timed out/i.test(detail)) {
-    return `Your app at ${host} stopped answering (requests are timing out). Make sure it is still running, then run the audit again.`;
+    return `Your chatbot at ${host} is taking too long to answer, so I stopped. Check that it's still running, then test again.`;
   }
   if (/connection refused|ECONNREFUSED|ECONNRESET|fetch failed|socket|network/i.test(detail)) {
-    return `Can't reach ${host}. Make sure your app is still running, then run the audit again.`;
+    return `I can't reach your chatbot at ${host}. Make sure it's running, then test again.`;
   }
   // Not a network problem: a bad address or request template fails identically every time.
-  return `Siren stopped because every request is failing the same way: ${detail || "no response"}`;
+  return `I stopped because every message failed the same way: ${(detail || "no answer came back").replace(/[.\s]*$/, "")}. Check your chatbot's setup, then test again.`;
 }

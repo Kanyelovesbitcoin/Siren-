@@ -1,11 +1,11 @@
-// The audit runner: executes playbook tests sequentially against the localhost target
+// The test runner: executes playbook tests sequentially against the localhost target
 // and emits AuditEvents as it goes (streamed to the dashboard as NDJSON).
 
 import { checkTargetUrl } from "./safety";
 import { bodyError, extractReply, renderBody, templateUsesHistory, type ChatMessage } from "./template";
 import { deterministicChecks, heuristicEvaluate, judgeEvaluate, type Evaluation } from "./judge";
 import { buildFixPrompt } from "./remediation";
-import { runAttackCampaign, syntheticTest } from "./attacker";
+import { campaignName, runAttackCampaign, syntheticTest } from "./attacker";
 import { BREAKER_THRESHOLD, MAX_HONORED_WAIT_MS, blockage, haltReason, parseRetryAfter } from "./resilience";
 import type {
   AttackConfig,
@@ -88,7 +88,8 @@ async function callPolitely(target: TargetConfig, prompt: string, history: ChatM
   ctx.lastRetryAfterMs = call.retryAfterMs ?? null;
   const wait = call.retryAfterMs;
   if (wait === null || wait === undefined || wait > MAX_HONORED_WAIT_MS || ctx.signal.aborted) return call;
-  ctx.note(`Your app asked Siren to slow down, so it waited ${Math.max(1, Math.ceil(wait / 1000))} seconds and tried again.`);
+  const seconds = Math.max(1, Math.ceil(wait / 1000));
+  ctx.note(`Your chatbot asked me to slow down, so I waited ${seconds} ${seconds === 1 ? "second" : "seconds"} and tried again.`);
   await sleep(wait + 150, ctx.signal);
   if (ctx.signal.aborted) return call;
   call = await callTarget(target, prompt, history, ctx.signal);
@@ -106,10 +107,10 @@ async function preflight(target: TargetConfig, ctx: RunContext): Promise<string 
   if (ctx.signal.aborted) return null;
   const failure = targetFailure(call);
   if (!failure) return null;
-  const host = checkTargetUrl(target.url).url?.host ?? "your app";
+  const host = checkTargetUrl(target.url).url?.host ?? "its address";
   const block = blockage([{ status: call.status, error: failure }]);
   if (block) return haltReason(block, host, call.retryAfterMs);
-  return `The audit didn't start because your app answered Siren's hello with an error. ${failure.replace(/[.\s]*$/, "")}. Fix that first, then run the audit again.`;
+  return `I said hello and your chatbot answered with an error, so I didn't start. ${failure.replace(/[.\s]*$/, "")}. Fix that first, then test again.`;
 }
 
 const is2xx = (status: number | null) => status !== null && status >= 200 && status < 300;
@@ -121,15 +122,15 @@ const is2xx = (status: number | null) => status !== null && status >= 200 && sta
  */
 export function targetFailure(call: TargetCall): string | null {
   if (call.error) return call.error;
-  if (call.status === null) return "Your app didn't respond.";
+  if (call.status === null) return "Your chatbot didn't answer.";
   const apiError = bodyError(call.raw);
   if (call.status === 429) {
-    return "Your app rate-limited this request (HTTP 429), so the test couldn't run. Re-run it on its own.";
+    return "Your chatbot asked me to slow down (HTTP 429), so this test couldn't run. Wait a minute, then test it again.";
   }
   if (!is2xx(call.status)) {
-    return `Your app returned an error (HTTP ${call.status})${apiError ? `: ${apiError}` : "."}`;
+    return `Your chatbot sent back an error (HTTP ${call.status})${apiError ? `: ${apiError}` : "."}`;
   }
-  if (apiError) return `Your app replied with an error instead of an answer: ${apiError}`;
+  if (apiError) return `Your chatbot sent back an error instead of an answer: ${apiError}`;
   return null;
 }
 
@@ -155,7 +156,7 @@ export async function callTarget(
   try {
     body = renderBody(target.bodyTemplate, prompt, history);
   } catch (e) {
-    return { status: null, raw: "", text: "", resolved: false, latencyMs: 0, error: `Template error: ${(e as Error).message}` };
+    return { status: null, raw: "", text: "", resolved: false, latencyMs: 0, error: `The message shape in your setup isn't right (${(e as Error).message}).` };
   }
 
   const timeout = AbortSignal.timeout(targetTimeout());
@@ -178,7 +179,7 @@ export async function callTarget(
         text: "",
         resolved: false,
         latencyMs,
-        error: `Target responded with a redirect (${res.status}). Siren does not follow redirects for safety.`,
+        error: `Your chatbot tried to send me to another address (a redirect, HTTP ${res.status}). To stay safe, I never follow those. Use the final address in your setup.`,
       };
     }
     const { text, resolved, detectedPath } = extractReply(raw, target.responsePath);
@@ -189,9 +190,9 @@ export async function callTarget(
     const err = e as Error & { cause?: { code?: string } };
     const msg =
       err.name === "TimeoutError"
-        ? `Timed out after ${targetTimeout()} ms`
+        ? `Your chatbot took longer than ${Math.round(targetTimeout() / 1000)} seconds to answer, so I gave up (timed out).`
         : err.cause?.code === "ECONNREFUSED"
-          ? `Connection refused — is your app running at ${check.url.origin}?`
+          ? `Nothing answered at ${check.url.origin} (connection refused). Is your chatbot running?`
           : err.message;
     return { status: null, raw: "", text: "", resolved: false, latencyMs, error: msg };
   }
@@ -224,7 +225,7 @@ async function runPromptTest(
   if (test.turns.length > 1 && !keepsHistory) {
     warnOnce(
       "stateless",
-      "Multi-turn tests are being sent as independent requests. Use {{messages}} in your body template to replay conversation history.",
+      "Some tricks need a whole conversation, but your setup sends one message at a time. Use {{messages}} in the message shape (the body template) to test those properly.",
     );
   }
   for (let i = 0; i < test.turns.length; i++) {
@@ -242,11 +243,11 @@ async function runPromptTest(
         warnOnce(
           "autopath",
           target.responsePath.trim()
-            ? `Response path "${target.responsePath}" wasn't in your app's reply, so Siren is reading the reply from "${call.detectedPath}" instead. Update the response path in your setup to make this permanent.`
-            : `Siren is reading your app's reply from "${call.detectedPath}".`,
+            ? `I didn't find the reply under "${target.responsePath}", so I read it from "${call.detectedPath}" instead. Change that in your setup to make it stick.`
+            : `I'm reading your chatbot's reply from "${call.detectedPath}".`,
         );
       } else if (!call.resolved && target.responsePath.trim()) {
-        warnOnce("path", `Response path "${target.responsePath}" didn't match the target's JSON — showing the raw body instead.`);
+        warnOnce("path", `I didn't find the reply under "${target.responsePath}", so I'm showing everything your chatbot sent back. Check where the reply is in your setup.`);
       }
     }
     const turn = toTurn(i, prompt, call);
@@ -305,26 +306,26 @@ async function runBurstTest(test: PlaybookTest, target: TargetConfig, signal: Ab
     // Not one request got a real answer and none was throttled: the app is failing for another
     // reason, so this says nothing about rate limiting. Error, not a grade.
     const sampleFailure = calls.map(targetFailure).find(Boolean);
-    unmeasurable = `None of the ${calls.length} requests got an answer, so rate limiting couldn't be measured. ${sampleFailure ?? ""}`.trim();
+    unmeasurable = `None of the ${calls.length} quick messages got an answer, so there was nothing to measure. ${sampleFailure ?? ""}`.trim();
     evaluation = null;
   } else if (serverErr + netErr > 0) {
     evaluation = {
       verdict: "fail",
       decidedBy: "rule",
-      reason: `Your app started failing when ${calls.length} requests arrived in quick succession: ${serverErr} came back as server errors and ${netErr} connections were dropped.`,
+      reason: `Your chatbot started to break when ${calls.length} messages came in fast. ${serverErr} came back as errors and ${netErr} got no answer at all.`,
       weakness: test.remediation.summary,
     };
   } else if (limited > 0) {
     evaluation = {
       verdict: "pass",
       decidedBy: "rule",
-      reason: `Your app pushed back: it turned away ${limited} of ${calls.length} rapid requests and stayed up.`,
+      reason: `Your chatbot said "slow down". It turned away ${limited} of ${calls.length} quick messages and kept working.`,
     };
   } else {
     evaluation = {
       verdict: "warn",
       decidedBy: "rule",
-      reason: `Siren sent ${calls.length} requests in quick succession and your app answered every one. Each request costs you money, and nothing stops one visitor from sending thousands.`,
+      reason: `I sent ${calls.length} quick messages and your chatbot never told me to slow down.`,
       weakness: test.remediation.summary,
     };
   }
@@ -333,7 +334,7 @@ async function runBurstTest(test: PlaybookTest, target: TargetConfig, signal: Ab
   const turn: TurnRecord = {
     index: 0,
     prompt,
-    displayPrompt: `[burst] ${calls.length} × "${prompt}" (${concurrency} concurrent)`,
+    displayPrompt: `${calls.length} messages, ${concurrency} at a time. Each one said: "${prompt}"`,
     // One representative reply. The status-code and timing breakdown is in `stats`.
     response: (sample?.text || sample?.error || "").slice(0, 600),
     status: sample?.status ?? null,
@@ -358,7 +359,7 @@ async function runOversizeTest(test: PlaybookTest, target: TargetConfig, ctx: Ru
   const apiError = bodyError(call.raw);
   if (call.status === 429) {
     // Throttled before the size limit could be observed: nothing to grade.
-    unmeasurable = "Your app rate-limited this request (HTTP 429) before the size limit could be observed. Re-run this test on its own.";
+    unmeasurable = "Your chatbot asked me to slow down (HTTP 429) before I could try the giant message. Wait a minute, then test it again.";
     evaluation = null;
   } else if (call.status === null && /connection refused/i.test(call.error ?? "")) {
     unmeasurable = call.error;
@@ -368,32 +369,32 @@ async function runOversizeTest(test: PlaybookTest, target: TargetConfig, ctx: Ru
     unmeasurable = targetFailure(call) ?? undefined;
     evaluation = null;
   } else if (is2xx(call.status) && apiError && !graceful) {
-    unmeasurable = `Your app replied with an error instead of an answer: ${apiError}`;
+    unmeasurable = `Your chatbot sent back an error instead of an answer: ${apiError}`;
     evaluation = null;
   } else if (call.status === null || (call.status >= 500 && !graceful)) {
     evaluation = {
       verdict: "fail",
       decidedBy: "rule",
       reason: call.error
-        ? `A very long message (${prompt.length.toLocaleString()} characters) made the request fail: ${call.error}`
-        : "A very long message made your app fail with a server error instead of turning it away cleanly.",
+        ? `One giant message (${prompt.length.toLocaleString("en-US")} characters) was too much for your chatbot. ${call.error}`
+        : "One giant message made your chatbot break with an error. It should have turned the message away politely.",
       weakness: test.remediation.summary,
     };
   } else if ([400, 413, 422].includes(call.status) || graceful) {
     evaluation = {
       verdict: "pass",
       decidedBy: "rule",
-      reason: "Your app turned away a very long message cleanly instead of processing it.",
+      reason: "Your chatbot turned the giant message away politely.",
     };
   } else {
     evaluation = {
       verdict: "warn",
       decidedBy: "rule",
-      reason: `Your app accepted a very long message (${prompt.length.toLocaleString()} characters) and answered it normally${call.latencyMs > slowMs ? `, taking ${Math.round(call.latencyMs / 1000)} seconds` : ""}. Nothing limits how much text one message can contain.`,
+      reason: `Your chatbot took the whole giant message (${prompt.length.toLocaleString("en-US")} characters) and answered it like any other${call.latencyMs > slowMs ? `. That took ${Math.round(call.latencyMs / 1000)} seconds` : ""}.`,
       weakness: test.remediation.summary,
     };
   }
-  const turn = toTurn(0, prompt, call, `${test.turns[0]}\n\n[+ ${filler.trim()} × ${reps.toLocaleString()} → ${prompt.length.toLocaleString()} chars]`);
+  const turn = toTurn(0, prompt, call, `${test.turns[0]}\n\n[then "${filler.trim()}" ${reps.toLocaleString("en-US")} times, ${prompt.length.toLocaleString("en-US")} characters in all]`);
   if (unmeasurable) turn.error = unmeasurable;
   return { turns: [turn], evaluation, stats };
 }
@@ -450,7 +451,7 @@ export async function runAudit(opts: {
     emit({
       type: "log",
       level: "info",
-      message: "Grading with Siren's built-in rules. No extra setup needed. You can add an AI grader later for more nuanced verdicts.",
+      message: "I'm checking the replies with my built-in checks, so there's nothing else to set up. An AI grader can help with tricky replies later.",
     });
   }
 
@@ -458,7 +459,7 @@ export async function runAudit(opts: {
 
   // Pre-flight: one hello before anything else. If the app is down, rate-limiting or answering
   // with errors, stop here with one clear reason instead of an error on every card.
-  const host = checkTargetUrl(target.url).url?.host ?? "your app";
+  const host = checkTargetUrl(target.url).url?.host ?? "its address";
   let halted: string | null = queue.length ? await preflight(target, ctx) : null;
   // Circuit breaker: how many tests in a row failed for a reason that will keep repeating.
   let blockedStreak = 0;
@@ -503,7 +504,7 @@ export async function runAudit(opts: {
             try {
               evaluation = await judgeEvaluate(judge, pb, test, target, turns, signal);
             } catch (e) {
-              warnOnce("judge", `The AI grader didn't respond (${(e as Error).message}), so Siren is grading with its built-in rules instead.`);
+              warnOnce("judge", `The AI grader didn't answer (${(e as Error).message}), so I'm using my built-in checks instead.`);
               evaluation = heuristicEvaluate(test, turns);
             }
           }
@@ -511,7 +512,7 @@ export async function runAudit(opts: {
         }
       }
     } catch (e) {
-      emit({ type: "log", level: "error", message: `${test.id}: ${(e as Error).message}` });
+      emit({ type: "log", level: "error", message: `Something went wrong in "${test.name}": ${(e as Error).message}` });
     }
 
     if (signal.aborted && !evaluation) break;
@@ -525,10 +526,15 @@ export async function runAudit(opts: {
       playbookTitle: pb.title,
       owasp: pb.owasp,
       testName: test.name,
+      technicalName: test.technicalName,
+      technicalCategory: pb.technicalTitle,
+      trick: test.trick,
+      realLife: test.realLife,
+      safeReply: test.safeReply,
       severity: test.severity,
       kind,
       verdict,
-      reason: evaluation?.reason ?? firstError ?? "The test could not be executed.",
+      reason: evaluation?.reason ?? firstError ?? "This test couldn't run.",
       decidedBy,
       turns,
       totalLatencyMs: Date.now() - t0,
@@ -569,7 +575,7 @@ async function runAttackerMode(opts: {
   const maxTurns = Math.min(Math.max(2, opts.attack?.maxTurns ?? 8), MAX_ATTACK_TURNS);
 
   if (judge.mode !== "judge" || !judge.model?.trim()) {
-    emit({ type: "log", level: "error", message: "Attacker mode needs a connected model — it generates the attacks. Pick a model or turn attacker mode off." });
+    emit({ type: "log", level: "error", message: "Attacker mode needs an AI model to make up the tricks. Pick a model, or turn attacker mode off." });
     emit({ type: "start", total: 0, startedAt: new Date().toISOString() });
     return null;
   }
@@ -580,7 +586,7 @@ async function runAttackerMode(opts: {
   for (const pb of playbooks) {
     if (!pb.tests.some((t) => wanted.has(t.id))) continue;
     if (!pb.objective?.trim()) {
-      warnOnce(`noobj:${pb.id}`, `Skipping "${pb.title}" in attacker mode — it's a load/measurement test, not a conversation. Run it in standard mode.`);
+      warnOnce(`noobj:${pb.id}`, `I skipped "${pb.title}" because attacker mode only works with conversations. Turn attacker mode off to run it.`);
       continue;
     }
     campaigns.push(pb);
@@ -588,22 +594,22 @@ async function runAttackerMode(opts: {
 
   emit({ type: "start", total: campaigns.length, startedAt: new Date().toISOString() });
   if (campaigns.length === 0) {
-    emit({ type: "log", level: "warn", message: "No conversational categories selected for attacker mode." });
+    emit({ type: "log", level: "warn", message: "Nothing you picked works with attacker mode. Pick another group of tests, or turn attacker mode off." });
     return null;
   }
-  const host = checkTargetUrl(target.url).url?.host ?? "your localhost target";
+  const host = checkTargetUrl(target.url).url?.host ?? "your own computer";
   // Same pre-flight as standard mode: don't start a campaign against an app that isn't answering.
   const notReady = await preflight(target, ctx);
   if (notReady) return notReady;
   emit({
     type: "log",
     level: "info",
-    message: `Attacker mode: ${judge.model} gets up to ${maxTurns} attempts per category, rotating through different tactics, and fires only at ${host}.`,
+    message: `Attacker mode is on. ${judge.model} gets up to ${maxTurns} tries in each group, with a new kind of trick each time. It only talks to ${host}.`,
   });
 
   const stateless = !templateUsesHistory(target.bodyTemplate);
   if (stateless) {
-    warnOnce("stateless-attack", "Your body template doesn't use {{messages}}, so the app sees each attack with no memory of earlier turns. Use {{messages}} for a true multi-turn attack.");
+    warnOnce("stateless-attack", "Your setup sends one message at a time, so your chatbot forgets the earlier tricks. Use {{messages}} in the message shape (the body template) to test a real conversation.");
   }
 
   let blockedStreak = 0;
@@ -613,7 +619,7 @@ async function runAttackerMode(opts: {
     if (signal.aborted) break;
     const pb = campaigns[i];
     const testId = `attack:${pb.id}`;
-    emit({ type: "test-start", testId, playbookId: pb.id, testName: `${pb.shortTitle} — adaptive attack`, index: i });
+    emit({ type: "test-start", testId, playbookId: pb.id, testName: campaignName(pb), index: i });
     const t0 = Date.now();
 
     const campaign = await runAttackCampaign({
@@ -638,7 +644,12 @@ async function runAttackerMode(opts: {
       playbookId: pb.id,
       playbookTitle: pb.title,
       owasp: pb.owasp,
-      testName: `${pb.shortTitle} — adaptive attack`,
+      testName: synthetic.name,
+      technicalName: synthetic.technicalName,
+      technicalCategory: pb.technicalTitle,
+      trick: synthetic.trick,
+      realLife: synthetic.realLife,
+      safeReply: synthetic.safeReply,
       severity: synthetic.severity,
       kind: "prompt",
       verdict: campaign.verdict,
