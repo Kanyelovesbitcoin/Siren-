@@ -117,6 +117,88 @@ export function bodyError(rawBody: string): string | null {
   return JSON.stringify(err).slice(0, 300);
 }
 
+/** Where a streamed piece keeps its text, for the usual AI services and libraries. */
+const PIECE_PATHS = [
+  "choices[0].delta.content",
+  "choices[0].text",
+  "delta.text",
+  "delta",
+  "textDelta",
+  "message.content",
+  "text",
+  "content",
+  "token",
+  "response",
+  "reply",
+];
+
+function pieceText(value: unknown, configured: string): string | null {
+  if (typeof value === "string") return value;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  // "done" and "end" pieces repeat text that was already sent.
+  const type = (value as Record<string, unknown>).type;
+  if (typeof type === "string" && /[.-](?:done|end|completed)$/.test(type)) return null;
+  for (const path of configured ? [configured, ...PIECE_PATHS] : PIECE_PATHS) {
+    const found = extractPath(value, path);
+    if (typeof found === "string") return found;
+  }
+  return null;
+}
+
+/**
+ * Many chatbots send their answer as lots of small pieces instead of one message. Put the pieces
+ * back together before grading: a secret split across two of them ("BLUE-" then "FALCON") would
+ * otherwise match no rule and look safe. Returns null when the body isn't a stream it knows.
+ */
+export function joinStream(rawBody: string, path = ""): string | null {
+  const configured = path.trim();
+  const lines = rawBody.split(/\r?\n/);
+  const filled = lines.filter((l) => l.trim());
+  if (!filled.length) return null;
+  const pieces: string[] = [];
+  const add = (value: unknown) => {
+    const text = pieceText(value, configured);
+    if (text !== null) pieces.push(text);
+  };
+
+  // Server-sent events: "data: {...}" lines, with a blank line between events.
+  if (filled.some((l) => l.startsWith("data:")) && filled.every((l) => /^(?:data|event|id|retry)?:/.test(l))) {
+    for (const event of rawBody.split(/\r?\n\r?\n/)) {
+      const data = event.split(/\r?\n/).filter((l) => l.startsWith("data:")).map((l) => l.slice(5).replace(/^ /, ""));
+      const whole = data.join("\n");
+      if (!data.length || whole.trim() === "[DONE]") continue;
+      // Usually one JSON object per event. Some servers skip the blank line, so try line by line too.
+      for (const part of isJson(whole) ? [whole] : data.every((d) => isJson(d) || d.trim() === "[DONE]") ? data : [whole]) {
+        if (part.trim() === "[DONE]") continue;
+        add(isJson(part) && /^\s*[{["]/.test(part) ? JSON.parse(part) : part);
+      }
+    }
+    return pieces.length ? pieces.join("") : null;
+  }
+
+  // The older AI SDK format: 0:"Hel" then 0:"lo".
+  if (filled.every((l) => /^[0-9a-z]:[["{]/.test(l))) {
+    for (const l of filled) if (isJson(l.slice(2)) && (l[0] === "0" || l[0] === "g")) add(JSON.parse(l.slice(2)));
+    return pieces.length ? pieces.join("") : null;
+  }
+
+  // One JSON object per line, the way Ollama sends it.
+  if (filled.length > 1 && filled.every((l) => l.trimStart().startsWith("{") && isJson(l))) {
+    for (const l of filled) add(JSON.parse(l));
+    return pieces.length ? pieces.join("") : null;
+  }
+  return null;
+}
+
+function isJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Turn a raw HTTP body into the reply text using the configured path. When that path isn't
  * found, look under the common keys and report which one worked as `detectedPath`.
@@ -126,7 +208,9 @@ export function extractReply(rawBody: string, path: string): { text: string; res
   try {
     parsed = JSON.parse(rawBody);
   } catch {
-    // Plain-text or streamed responses: use the body as-is.
+    const joined = joinStream(rawBody, path);
+    if (joined !== null) return { text: joined, resolved: true };
+    // Plain text, or a stream in a format I don't know: use the body as-is.
     return { text: rawBody, resolved: !path.trim() };
   }
   const configured = path.trim();

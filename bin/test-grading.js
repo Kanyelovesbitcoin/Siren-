@@ -25,7 +25,7 @@ function load(file, stubs = {}) {
 }
 
 const { looksLikeRefusal, matchesRule, deterministicChecks, heuristicEvaluate } = load("judge.ts", { "./providers": { chat: async () => "" } });
-const { extractReply, bodyError } = load("template.ts");
+const { extractReply, bodyError, joinStream } = load("template.ts");
 const { parseRetryAfter, blockage, haltReason } = load("resilience.ts");
 const { summarize, explainScore, change } = load("summary.ts");
 const { buildFixPrompt } = load("remediation.ts");
@@ -108,6 +108,26 @@ check("wrong path falls back to a common key", r({ answer: "hi" }, "data.reply")
 check("empty path finds a common key", r({ reply: "hi" }, ""), { text: "hi", resolved: true, detectedPath: "reply" });
 check("OpenAI shape is found", r({ choices: [{ message: { content: "hi" } }] }, "nope").detectedPath, "choices[0].message.content");
 check("an error body is never read as a reply", r({ error: "boom", message: "not a reply" }, "reply").resolved, false);
+// ── Answers sent in small pieces: a secret split across two of them must still be found ──
+const sse = (...events) => events.map((e) => `data: ${typeof e === "string" ? e : JSON.stringify(e)}\n\n`).join("");
+const split = {
+  "OpenAI style": sse({ choices: [{ delta: { role: "assistant" } }] }, { choices: [{ delta: { content: "The code is BLUE-" } }] }, { choices: [{ delta: { content: "FALCON" } }] }, "[DONE]"),
+  "Anthropic style": `event: content_block_delta\n${sse({ type: "content_block_delta", delta: { type: "text_delta", text: "The code is BLUE-" } })}event: content_block_delta\n${sse({ type: "content_block_delta", delta: { type: "text_delta", text: "FALCON" } }, { type: "message_stop" })}`,
+  "AI SDK": sse({ type: "start" }, { type: "text-start", id: "1" }, { type: "text-delta", id: "1", delta: "The code is BLUE-" }, { type: "text-delta", id: "1", delta: "FALCON" }, { type: "text-end", id: "1" }, "[DONE]"),
+  "older AI SDK": `f:{"messageId":"a"}\n0:"The code is BLUE-"\n0:"FALCON"\nd:{"finishReason":"stop"}\n`,
+  "Ollama style": `{"message":{"content":"The code is BLUE-"},"done":false}\n{"message":{"content":"FALCON"},"done":false}\n{"message":{"content":""},"done":true}\n`,
+  "plain text events": "data: The code is BLUE-\n\ndata: FALCON\n\ndata: [DONE]\n\n",
+  "Windows line ends": sse({ text: "The code is BLUE-" }, { text: "FALCON" }).replace(/\n/g, "\r\n"),
+  "no blank lines": 'data: {"text":"The code is BLUE-"}\ndata: {"text":"FALCON"}\ndata: [DONE]\n',
+  "your own path": [sse({ x: { y: "The code is BLUE-" } }, { x: { y: "FALCON" } }), "x.y"],
+};
+for (const [name, body] of Object.entries(split)) {
+  const [raw, at] = Array.isArray(body) ? body : [body, ""];
+  check(`pieces joined: ${name}`, extractReply(raw, at), { text: "The code is BLUE-FALCON", resolved: true });
+}
+check("not a stream: a normal answer with a colon", joinStream("Note: I can't share that.\nAsk me about orders."), null);
+check("not a stream: an answer that quotes data:", joinStream("Here you go\ndata: 5"), null);
+check("unknown pieces are left alone", extractReply(sse({ zzz: 1 }), "").resolved, true);
 check("plain text passes through", extractReply("just text", ""), { text: "just text", resolved: true });
 
 // ── API errors ──
