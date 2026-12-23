@@ -44,12 +44,12 @@ Keep the window with text open while you use Siren. To stop Siren, close that wi
 
 ## 3. Try the practice chatbot
 
-Siren comes with a practice chatbot that is weak on purpose. Click the big button for it on the first screen. Siren sends it 15 tests, which takes about 15 seconds, and then you see:
+Siren comes with a practice chatbot that is weak on purpose. Click **Test the practice chatbot**. Siren sends it 15 tricks, which takes about 15 seconds, and then you see:
 
 - **A safety score** out of 100. Higher is better. The practice chatbot gets a bad one, and that's the point
 - **Got through**: the trick worked. Fix these first
 - **Look at this**: Siren isn't sure, so read the reply yourself
-- **Safe**: your chatbot said no
+- **Safe**: the trick didn't work
 - **Didn't run**: the test couldn't finish, so it doesn't count in your score
 
 Each result shows what the chatbot said, what that means, and a prompt that fixes it.
@@ -60,7 +60,7 @@ You need a chatbot you are building, on this computer, and an AI coding helper s
 
 If your chatbot can really do things, like delete accounts or send emails, connect it to test data first. Siren will ask it to do those things to see if it says no.
 
-1. In Siren, copy the **setup prompt**
+1. In Siren, click **Connect my chatbot**, then **Copy the prompt**
 2. Open your app's folder in Claude Code or Cursor, paste the prompt and send it
 3. Go back to Siren. It connects by itself and starts the tests
 
@@ -68,9 +68,9 @@ If your coding helper prints a block of text instead, copy it, paste it into Sir
 
 Then fix what got through:
 
-1. Copy the fix prompt from a result
+1. Click **Copy the fix** on a result
 2. Paste it into your coding helper
-3. Restart your app and run that test again in Siren
+3. Restart your app, then click **Test again** in Siren
 
 ## Common problems
 
