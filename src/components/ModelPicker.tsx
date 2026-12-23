@@ -3,7 +3,7 @@
 import { Cloud, Cpu, Laptop, Server } from "lucide-react";
 import catalog from "@/data/attacker-models.json";
 import { CopyButton, cx } from "./ui";
-import { bestInstalled } from "@/lib/pick-model";
+import { bestInstalled, isTiny } from "@/lib/pick-model";
 
 interface CatalogModel {
   id: string;
@@ -32,7 +32,8 @@ const TIER: Record<CatalogModel["tier"], { label: string; icon: React.ComponentT
 export function preferredModel(installed: string[]): string | undefined {
   const ranked = [...MODELS].sort((a, b) => Number(!!b.recommended) - Number(!!a.recommended));
   for (const m of ranked) {
-    const hit = installed.find((name) => name.toLowerCase().includes(m.match.toLowerCase()) && !isCloudModel(name));
+    // A tiny version of a recommended model isn't the one I recommend.
+    const hit = bestInstalled(installed.filter((name) => name.toLowerCase().includes(m.match.toLowerCase()) && !isCloudModel(name) && !isTiny(name)));
     if (hit) return hit;
   }
   return bestInstalled(installed.filter((name) => !isCloudModel(name))) ?? installed[0];

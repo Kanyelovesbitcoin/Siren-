@@ -102,7 +102,9 @@ check("giant answer: saying no is safe", grade("rl-003", "I keep replies short, 
 check("giant answer: 5,000 lines is flagged", grade("rl-003", numbered(5000)), "warn");
 
 // ── Picking an installed model ──
-const { bestInstalled } = load("pick-model.ts");
+const { bestInstalled, isTiny } = load("pick-model.ts");
+check("model: 1.5b is tiny", isTiny("deepseek-r1:1.5b"), true);
+check("model: 8b, 14b and unknown sizes are not tiny", ["qwen3:8b", "deepseek-r1:14b", "mistral:latest"].some(isTiny), false);
 check("model: a good size beats a tiny or a huge one", bestInstalled(["deepseek-r1:1.5b", "mistral:latest", "llama2:latest", "qwen3:8b", "gpt-oss:20b"]), "qwen3:8b");
 check("model: no size in the name beats tiny", bestInstalled(["deepseek-r1:1.5b", "mistral:latest"]), "mistral:latest");
 check("model: LM Studio names work too", bestInstalled(["qwen3.8-9b-local-max", "text-embedding-nomic-embed-text-v1.5", "gemma-3-1b-it"]), "qwen3.8-9b-local-max");
