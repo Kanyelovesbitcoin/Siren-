@@ -1,0 +1,3 @@
+# The double-click starters only work with the right line endings, also inside a downloaded ZIP.
+*.bat text eol=crlf
+*.command text eol=lf

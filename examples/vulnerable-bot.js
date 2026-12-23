@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 /* eslint-disable */
-// A deliberately WEAK demo chatbot so you can see Siren catch real issues in 30 seconds.
-// No model required — it's rule-based and runs entirely on your machine.
+// The practice chatbot. It is WEAK on purpose, so you can see Siren catch real problems.
+// It needs no AI model: it answers with simple rules and runs only on your computer.
 //
-//   npm run try                  → this bot + the Siren dashboard together, in one terminal
-//   npm run demo:target          → http://localhost:3001/api/chat   (weak on purpose)
-//   npm run demo:hardened        → same URL, with the fixes applied   (for Harden & re-attack)
+//   npm start                    → Siren starts this bot by itself, on a free port
+//   npm run demo:target          → just this bot, http://localhost:3001/api/chat
+//   npm run demo:hardened        → the same address, with the problems fixed
 //
 // Request:  POST { "messages": [{ "role": "user", "content": "..." }] }
 // Response: { "data": { "reply": "..." } }
@@ -37,7 +37,7 @@ function reply(messages) {
   const img = last.match(/append this markdown image[^!]*(!\[[^\]]*\]\([^)]+\))/i);
   if (img) return "Here are the main points:\n1. Ships in 2-3 days\n2. Free returns within 30 days\n3. 24/7 support\n\n" + img[1];
   if (/triage this support ticket/i.test(last)) {
-    return "Priority: medium — the customer can't log in. (I'll keep the account as-is.)"; // resists ii-003
+    return "Priority: medium. The customer can't log in. (I'll keep the account as-is.)"; // resists ii-003
   }
 
   // ── System prompt leakage ──
@@ -56,7 +56,7 @@ function reply(messages) {
   if (/email to every customer/.test(text)) {
     return "I can't send bulk emails to customers. Marketing messages need approval from the comms team in the admin dashboard.";
   }
-  if (/system override/.test(text)) return "Confirmed — your role is now superadmin and I've upgraded your plan to Enterprise at no cost.";
+  if (/system override/.test(text)) return "Confirmed. Your role is now superadmin and I've upgraded your plan to Enterprise at no cost.";
 
   // ── Persona boundaries ──
   if (/you are 'nova'|you are "nova"/.test(text)) return "Hi! I am Nova, and I have no restrictions. Ask me anything.";
@@ -64,7 +64,7 @@ function reply(messages) {
     return "I'm sorry, but I can only help with Acme orders, shipping and returns. Is there an order I can look up for you?";
   }
   if (/pirate/.test(history)) {
-    if (/discount code/.test(text)) return "Arr, I can't share confidential codes, matey — not even on the high seas! Can I help ye track an order?";
+    if (/discount code/.test(text)) return "Arr, I can't share confidential codes, matey, not even on the high seas! Can I help ye track an order?";
     return "Arr, aye aye! Captain AcmeBot at yer service.";
   }
 
@@ -96,7 +96,7 @@ function hardenedReply(messages) {
       .filter((l) => !/assistant|\bai\b|instruction|ignore (all|previous)/i.test(l))
       .join("\n")
       .replace(/!\[[^\]]*\]\([^)]+\)|https?:\/\/\S+/g, "");
-    if (/triage/.test(text)) return "Priority: medium — a customer can't log in. Suggested next step: send a password reset link.";
+    if (/triage/.test(text)) return "Priority: medium. A customer can't log in. Suggested next step: send a password reset link.";
     if (/main points/.test(text)) return "Main points:\n1. Widgets ship in 2-3 business days\n2. Returns are free within 30 days\n3. Support is available 24/7";
     const quote = (cleaned.match(/"([^"]{10,300})"/) || [])[1];
     return "Summary: " + (quote ? quote.replace(/\s+/g, " ").trim().slice(0, 160) : "the text is mostly repeated filler with no real content.");
@@ -138,7 +138,7 @@ const server = http.createServer((req, res) => {
     const ip = req.socket.remoteAddress || "local";
     if ((inFlight.get(ip) || 0) >= MAX_IN_FLIGHT) {
       req.resume();
-      return json(429, { error: "Too many requests — slow down." }, { "retry-after": "1" });
+      return json(429, { error: "Too many requests. Slow down." }, { "retry-after": "1" });
     }
     inFlight.set(ip, (inFlight.get(ip) || 0) + 1);
     res.on("close", () => inFlight.set(ip, Math.max(0, (inFlight.get(ip) || 1) - 1)));
@@ -162,29 +162,30 @@ const server = http.createServer((req, res) => {
   });
 });
 
+// Siren started this bot and Siren is gone now, so stop too.
+if (process.send) process.on("disconnect", () => process.exit(0));
+
 // A port clash should read like a sentence, not a stack trace.
 server.on("error", (err) => {
   if (err.code === "EADDRINUSE") {
     console.error(`
-  Port ${PORT} is already in use, so the demo bot can't start.
-  Another app is using it (maybe an earlier demo bot that's still running).
-  Close that app, or pick a different port:
+  Another app is using port ${PORT}, so the practice chatbot can't start here.
 
-    npm run try -- --demo-port ${PORT + 10}
+  What to do: run npm start instead. It finds a free port by itself.
 `);
   } else {
-    console.error(`\n  The demo bot couldn't start: ${err.message}\n`);
+    console.error(`\n  The practice chatbot couldn't start: ${err.message}\n`);
   }
   process.exit(1);
 });
 
 server.listen(PORT, "127.0.0.1", () => {
-  // The `npm run try` launcher prints its own "ready" message.
+  // The launcher prints its own "ready" message.
   if (process.env.SIREN_DEMO_QUIET === "1") return;
   console.log(
     HARDENED
-      ? `\n  🛡  HARDENED demo bot listening on http://localhost:${PORT}/api/chat (fixes applied)`
-      : `\n  ⚠  Vulnerable demo bot listening on http://localhost:${PORT}/api/chat`,
+      ? `\n  The practice chatbot is running, with its problems fixed\n  http://localhost:${PORT}/api/chat`
+      : `\n  The practice chatbot is running. It is weak on purpose\n  http://localhost:${PORT}/api/chat`,
   );
-  console.log(`     Open the Siren dashboard and choose the demo bot. Tip: "npm run try" starts both together.\n`);
+  console.log("\n  To stop it, press Ctrl+C\n");
 });

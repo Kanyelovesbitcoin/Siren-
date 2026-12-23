@@ -1,7 +1,7 @@
 {
   "name": "siren-ai",
   "version": "0.1.0",
-  "description": "Local-first AI application security & robustness testing bench. Stress-test your localhost AI endpoints against the OWASP Top 10 for LLM Applications.",
+  "description": "Tests your own AI chatbot with the tricks attackers use, shows what got through and gives you a prompt to fix each problem. Runs on your computer and only ever tests localhost.",
   "bin": {
     "siren": "bin/siren.js"
   },
@@ -22,17 +22,18 @@
     "node": ">=20.9.0"
   },
   "scripts": {
-    "dev": "next dev -H 127.0.0.1 -p 4141",
-    "build": "next build",
-    "start": "next start -H 127.0.0.1 -p 4141",
+    "start": "node bin/siren.js",
     "siren": "node bin/siren.js",
     "try": "node bin/siren.js --demo",
     "demo:target": "node examples/vulnerable-bot.js",
+    "demo:hardened": "node examples/vulnerable-bot.js --hardened",
+    "dev": "next dev -H 127.0.0.1 -p 4141",
+    "build": "next build",
+    "postbuild": "node bin/build-stamp.js",
     "typecheck": "tsc --noEmit",
-    "test": "node bin/test-grading.js",
+    "test": "node bin/test-grading.js && node bin/test-setup.js",
     "validate:playbooks": "node bin/validate-playbooks.js",
-    "prepack": "next build",
-    "demo:hardened": "node examples/vulnerable-bot.js --hardened"
+    "prepack": "npm run build"
   },
   "dependencies": {
     "lucide-react": "1.77.0",
