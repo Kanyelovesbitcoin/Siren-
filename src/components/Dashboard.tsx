@@ -1,24 +1,32 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CircleCheck, Download, Eraser, House, LoaderCircle, Lock, Play, Radio, RefreshCw, ShieldCheck, TriangleAlert, Info, X } from "lucide-react";
-import { buildConnectFixPrompt } from "@/lib/setup-prompt";
-import SampleReport from "./SampleReport";
-import ScoreTiles from "./ScoreTiles";
-import StartScreen, { type DemoStatus } from "./StartScreen";
-import TargetPanel from "./TargetPanel";
-import ProviderPanel from "./ProviderPanel";
-import SuitePanel from "./SuitePanel";
+import { ArrowRight, Bot, CircleCheck, Download, Eraser, House, Info, Lock, MessageCircle, Play, RefreshCw, TriangleAlert } from "lucide-react";
 import AttackerBar from "./AttackerBar";
+import ConnectScreen, { type Connection } from "./ConnectScreen";
+import MoreOptions from "./MoreOptions";
+import ProblemCard from "./ProblemCard";
+import ProviderPanel from "./ProviderPanel";
 import { type LiveTest } from "./ResultCard";
 import ResultGroups from "./ResultGroups";
-import { Button, Card, CopyButton, cx } from "./ui";
+import RunProgress, { type CurrentTrick } from "./RunProgress";
+import SampleReport from "./SampleReport";
+import ScoreTiles from "./ScoreTiles";
+import StartScreen, { PracticeBotAsleep, type DemoStatus } from "./StartScreen";
+import SuitePanel from "./SuitePanel";
+import TargetPanel from "./TargetPanel";
+import { Button, cx } from "./ui";
+import { blankTarget, isGuessedBody, problemFromHalt, retriesByItself, type ProblemKind } from "@/lib/connection";
+import { PROVIDER_PRESETS } from "@/lib/providers";
+import { toMarkdown } from "@/lib/report";
 import { checkTargetUrl } from "@/lib/safety";
+import { loadSession, saveSession, type Stopped } from "@/lib/session";
+import { buildConnectFixPrompt } from "@/lib/setup-prompt";
 import { summarize } from "@/lib/summary";
 import { sameTarget, targetLabel } from "@/lib/target-config";
 import { validateTemplate } from "@/lib/template";
-import { PROVIDER_PRESETS } from "@/lib/providers";
-import type { AttackConfig, AuditEvent, Playbook, PlaybookLoadError, ProviderConfig, TargetConfig, TestResult } from "@/lib/types";
+import { effort, plainTime, timeLeft } from "@/lib/timing";
+import type { AttackConfig, AuditEvent, Playbook, PlaybookLoadError, ProviderConfig, TargetConfig, TestResult, Verdict } from "@/lib/types";
 
 const STORAGE_KEY = "siren.config.v1";
 /** Set once someone on a small screen chooses "use the full app anyway", so the sample isn't forced on them again. */
@@ -26,19 +34,9 @@ const SKIP_SAMPLE_KEY = "siren.skipSample.v1";
 /** Below this width Siren shows the sample report first: a phone can't reach an app to test. */
 const PHONE_QUERY = "(max-width: 639px)";
 
-const DEFAULT_TARGET: TargetConfig = {
-  url: "http://localhost:3000/api/chat",
-  method: "POST",
-  headers: [],
-  bodyTemplate: '{\n  "messages": [{ "role": "user", "content": "{{prompt}}" }]\n}',
-  responsePath: "data.reply",
-  appContext: "",
-  canaries: [],
-};
-
 const DEMO_PORT = 3001;
 
-/** The bundled demo bot (examples/vulnerable-bot.js). `npm run try` starts it for you. */
+/** The practice chatbot (examples/vulnerable-bot.js). `npm run try` starts it for you. */
 function demoTarget(port: number = DEMO_PORT): TargetConfig {
   return {
     url: `http://localhost:${port}/api/chat`,
@@ -59,7 +57,7 @@ function demoPortFromUrl(): number | null {
   return Number.isInteger(port) && port > 0 && port < 65536 ? port : DEMO_PORT;
 }
 
-// Rules only by default: a first audit needs no AI model, no install and no API key.
+// Siren's own rules by default: a first test needs no AI model, no install and no key.
 const DEFAULT_JUDGE: ProviderConfig = {
   provider: "ollama",
   baseUrl: PROVIDER_PRESETS.ollama.baseUrl,
@@ -72,56 +70,65 @@ const DEFAULT_ATTACK: AttackConfig = { enabled: false, maxTurns: 8 };
 interface LogLine {
   level: "info" | "warn" | "error";
   message: string;
+  /** Came before the first trick: background information, not something happening now. */
+  early: boolean;
 }
 
-/** "start" = the two beginner cards · "workspace" = the full dashboard. */
-type View = "start" | "workspace";
+/** start = what Siren is, one button · connect = the 1, 2, 3 for your own chatbot · workspace = the test and its results */
+type View = "start" | "connect" | "workspace";
 
-/** Result of saying hello to a freshly connected app. */
-interface Connection {
-  status: "checking" | "ok" | "fail";
-  label: string;
-  reply?: string;
-  error?: string;
-  /** Siren found the reply under this key and saved it as the response path. */
-  fixedPath?: string;
-  /** The app answered, but with an error (as opposed to not answering at all). */
-  answeredWithError?: boolean;
-}
-
-interface Ping {
+/** What /api/target/test and /api/target/discover send back. */
+interface HelloResponse {
   ok: boolean;
   status?: number | null;
   reply?: string;
   error?: string;
   detectedPath?: string;
+  problem?: ProblemKind;
+  /** discover only: the setup that worked. */
+  target?: TargetConfig;
 }
 
-/** One friendly message to the app, through the same route as "Send test message". */
-async function pingTarget(target: TargetConfig): Promise<Ping> {
+/** One friendly message to the chatbot. `guess` lets Siren try the usual message formats. */
+async function sayHello(target: TargetConfig, guess: boolean): Promise<HelloResponse> {
   try {
-    const res = await fetch("/api/target/test", {
+    const res = await fetch(guess ? "/api/target/discover" : "/api/target/test", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ target }),
     });
-    return (await res.json()) as Ping;
+    return (await res.json()) as HelloResponse;
   } catch (e) {
-    return { ok: false, error: (e as Error).message };
+    return { ok: false, problem: "siren-off", error: (e as Error).message };
   }
 }
 
-/** After a failed connection Siren looks again this often, so the user never has to come back and press retry. */
-const RETRY_MS = 5000;
+interface SavedSetup {
+  path: string;
+  found: boolean;
+  mtime?: number;
+  target?: TargetConfig;
+  error?: string;
+}
 
-function loadSaved(): {
-  target: TargetConfig;
-  judge: ProviderConfig;
-  selected?: string[];
+/** After a failed hello Siren tries again this often, so nobody has to come back and press a button. */
+const RETRY_MS = 5000;
+/** How often Siren looks for a setup saved by Claude Code or Cursor. */
+const LOOK_MS = 3000;
+
+interface SavedConfig {
+  target?: TargetConfig;
+  own?: TargetConfig;
+  ownWorks?: boolean;
+  judge?: ProviderConfig;
+  selected?: string[] | null;
   attack?: AttackConfig;
   view?: View;
   autoRun?: boolean;
-} | null {
+  demoPort?: number;
+}
+
+function loadSaved(): SavedConfig | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     return raw ? JSON.parse(raw) : null;
@@ -130,104 +137,149 @@ function loadSaved(): {
   }
 }
 
-function toMarkdown(results: TestResult[], target: TargetConfig, startedAt: string | null): string {
-  const counts = { pass: 0, warn: 0, fail: 0, error: 0 };
-  results.forEach((r) => counts[r.verdict]++);
-  const lines = [
-    `# Siren audit report`,
-    ``,
-    `- Target: \`${target.method} ${target.url}\``,
-    `- Run: ${startedAt ? new Date(startedAt).toLocaleString() : "n/a"}`,
-    `- Results: ${counts.pass} pass · ${counts.warn} warn · ${counts.fail} fail · ${counts.error} error`,
-    ``,
-  ];
-  const order = { fail: 0, warn: 1, error: 2, pass: 3 } as const;
-  for (const r of [...results].sort((a, b) => order[a.verdict] - order[b.verdict])) {
-    lines.push(`## [${r.verdict.toUpperCase()}] ${r.testName}`, ``, `${r.owasp} · ${r.playbookTitle} · severity ${r.severity} · decided by ${r.decidedBy}`, ``);
-    lines.push(`**Verdict:** ${r.reason}`, ``);
-    for (const t of r.turns) {
-      lines.push(`> **Siren:** ${t.displayPrompt.replace(/\n/g, "\n> ")}`, `>`, `> **App (${t.status ?? "n/a"}, ${t.latencyMs} ms):** ${(t.response || t.error || "").slice(0, 1500).replace(/\n/g, "\n> ")}`, ``);
-    }
-    if (r.fixPrompt) {
-      lines.push(`**Weakness:** ${r.weakness ?? ""}`, ``, `<details><summary>Fix prompt</summary>`, ``, "```text", r.fixPrompt, "```", ``, `</details>`, ``);
-    }
-  }
-  return lines.join("\n");
-}
+/** Some chatbots stream their answer as a list of small pieces ("data: {...}") instead of one message. */
+const looksStreamed = (reply: string) => /^\s*(data:|event:|\d:["[{])/.test(reply);
+
+const quiet = "min-h-11 text-[14px] text-gold underline underline-offset-4 disabled:opacity-45";
 
 export default function Dashboard() {
   const [hydrated, setHydrated] = useState(false);
-  const [target, setTarget] = useState<TargetConfig>(DEFAULT_TARGET);
+  const [view, setView] = useState<View>("start");
+  /** The chatbot the next test goes to. */
+  const [target, setTarget] = useState<TargetConfig>(() => blankTarget());
+  /** The person's own chatbot. Kept apart so a practice run never overwrites it. */
+  const [own, setOwn] = useState<TargetConfig>(() => blankTarget());
+  /** It has answered a hello at least once. */
+  const [ownWorks, setOwnWorks] = useState(false);
   const [judge, setJudge] = useState<ProviderConfig>(DEFAULT_JUDGE);
   const [attack, setAttack] = useState<AttackConfig>(DEFAULT_ATTACK);
   const [playbooks, setPlaybooks] = useState<Playbook[]>([]);
   const [loadErrors, setLoadErrors] = useState<PlaybookLoadError[]>([]);
   const [dir, setDir] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [optionsOpen, setOptionsOpen] = useState(false);
+
+  // The test itself
+  const [starting, setStarting] = useState(false);
   const [running, setRunning] = useState(false);
   const [live, setLive] = useState<LiveTest[]>([]);
+  const [tally, setTally] = useState<Verdict[]>([]);
+  const [planned, setPlanned] = useState<string[]>([]);
+  const [total, setTotal] = useState(0);
+  const [currentId, setCurrentId] = useState<string | null>(null);
+  const [timeText, setTimeText] = useState("");
   const [logs, setLogs] = useState<LogLine[]>([]);
-  const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [startedAt, setStartedAt] = useState<string | null>(null);
+  const [tookMs, setTookMs] = useState<number | null>(null);
+  const [stopped, setStopped] = useState<Stopped | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
-  const [view, setView] = useState<View>("start");
+  /** Attacker mode was asked for, but its AI model isn't answering. */
+  const [modelProblem, setModelProblem] = useState<string | null>(null);
+  /** The chatbot the results on screen belong to. */
+  const [runTarget, setRunTarget] = useState<TargetConfig | null>(null);
+
+  // Connecting
   const [demoStatus, setDemoStatus] = useState<DemoStatus>("idle");
-  const [demoReady, setDemoReady] = useState(false);
   const [demoPort, setDemoPort] = useState(DEMO_PORT);
   const [conn, setConn] = useState<Connection | null>(null);
-  /** Start the audit as soon as an app connects (the "paste one prompt and it's done" flow). */
+  /** What the last failed hello was aimed at, for trying again and for the fix prompt. */
+  const [tried, setTried] = useState<TargetConfig | null>(null);
+  /** Start the test as soon as a chatbot connects (the "paste one prompt and it's done" flow). */
   const [autoRun, setAutoRun] = useState(true);
-  /** Where the coding agent is asked to save the setup; goes into the fix prompt. */
-  const [configPath, setConfigPath] = useState<string | null>(null);
-  const failedAt = useRef(0);
+  const [setup, setSetup] = useState<SavedSetup | null>(null);
+  /** A prompt was copied. A setup saved after this moment is the answer to it, so use it straight away. */
+  const [copiedAt, setCopiedAt] = useState<number | null>(null);
+
   /** The read-only sample report. Shown first on phone-sized screens, and on request from the start screen. */
   const [sample, setSample] = useState<"phone" | "requested" | null>(null);
-  /** Spoken by screen readers through a polite live region: audit started, finished, stopped. */
+  /** Spoken by screen readers through a polite live region: test started, finished, stopped. */
   const [announcement, setAnnouncement] = useState("");
-  const firstScreen = useRef(true);
 
-  // When the screen changes (start ↔ dashboard ↔ sample), move keyboard focus to the new screen's
-  // heading. Otherwise focus is left on a button that no longer exists and the user is lost.
+  const abortRef = useRef<AbortController | null>(null);
+  const playbooksRef = useRef<Playbook[]>([]);
+  const restoredRef = useRef(false);
+  /** Bumped by every hello and by leaving the screen, so a late answer to an old hello is ignored. */
+  const helloSeq = useRef(0);
+  const usedSetup = useRef<number | null>(null);
+  /** Results that are being tried again, so they can be put back if the test is stopped. */
+  const replaced = useRef(new Map<string, LiveTest>());
+  /** The engine's reason for stopping the run itself (chatbot down or asking to slow down). */
+  const halted = useRef<string | null>(null);
+  const pace = useRef({ t0: 0, done: 0, left: 0 });
+  const sawTrick = useRef(false);
+  const oneGo = useRef(false);
+
+  // When the screen changes, move keyboard focus to the new screen's heading. Otherwise focus is
+  // left on a button that no longer exists and the person is lost.
+  const firstScreen = useRef(true);
+  const lastScreen = useRef("");
   useEffect(() => {
     if (!hydrated) return;
+    const screen = `${view}|${sample}`;
+    const moved = lastScreen.current !== screen;
+    lastScreen.current = screen;
     if (firstScreen.current) {
       firstScreen.current = false;
       return;
     }
-    requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-screen-heading]")?.focus({ preventScroll: true }));
-  }, [hydrated, view, sample]);
-  const abortRef = useRef<AbortController | null>(null);
-  const playbooksRef = useRef<Playbook[]>([]);
-  const rerunRef = useRef(false);
-  /** The engine stopped the run itself (app down or rate-limiting). Don't start another request for it. */
-  const haltedRef = useRef(false);
-  const resultsRef = useRef<HTMLDivElement | null>(null);
-  const restoredRef = useRef(false);
+    const timer = setTimeout(() => {
+      const lost = !document.activeElement || document.activeElement === document.body;
+      if (moved || lost) document.querySelector<HTMLElement>("[data-screen-heading]")?.focus({ preventScroll: true });
+    });
+    return () => clearTimeout(timer);
+  }, [hydrated, view, sample, running]);
 
-  // Restore saved config (API keys are never persisted).
+  // Bring back what was here before a reload (keys are never saved).
   useEffect(() => {
     if (restoredRef.current) return; // run once, even when React re-runs effects in development
     restoredRef.current = true;
     const saved = loadSaved();
-    if (saved?.target) setTarget({ ...DEFAULT_TARGET, ...saved.target });
+    const session = loadSession();
+    const savedPort = saved?.demoPort ?? DEMO_PORT;
+    setDemoPort(savedPort);
+    const savedIsDemo = !!saved?.target && sameTarget(saved.target, demoTarget(savedPort));
+    if (saved?.target) setTarget({ ...blankTarget(), ...saved.target });
+    if (saved?.own) {
+      setOwn({ ...blankTarget(), ...saved.own });
+      setOwnWorks(!!saved.ownWorks);
+    } else if (saved?.target && !savedIsDemo) {
+      // Saved by an older version, which kept only one chatbot.
+      setOwn({ ...blankTarget(), ...saved.target });
+      setOwnWorks(saved.view !== "start");
+    }
     if (saved?.judge) {
       const restored: ProviderConfig = { ...DEFAULT_JUDGE, ...saved.judge, apiKey: "" };
-      // No model picked means rules-only grading in practice, so show it that way.
+      // No model picked means Siren's own rules in practice, so show it that way.
       if (!restored.model?.trim()) restored.mode = "heuristic";
       setJudge(restored);
     }
     if (saved?.attack) setAttack({ ...DEFAULT_ATTACK, ...saved.attack });
     if (saved?.selected) setSelected(new Set(saved.selected));
     if (typeof saved?.autoRun === "boolean") setAutoRun(saved.autoRun);
-    // Settings saved before the start screen existed belong to someone who already knows the dashboard.
-    if (saved) setView(saved.view === "start" ? "start" : "workspace");
 
-    // Launched with `npm run try`: the demo bot is already running, so pre-select it with
-    // rules-only grading and every test ticked, and show the start screen with the demo ready.
+    const hasRun = !!session && (session.live.length > 0 || session.running);
+    if (session) {
+      setLive(session.live);
+      setTally(session.tally ?? []);
+      setPlanned(session.planned);
+      setTotal(session.planned.length);
+      setRunTarget(session.target);
+      setStartedAt(session.startedAt);
+      setTookMs(session.tookMs);
+      setStopped(session.running ? { by: "reload" } : session.stopped);
+      setCopiedAt(session.copiedAt ?? null);
+    }
+    // Same tab: stay on the same screen. A new visit with nothing on it starts at the start,
+    // unless there is a chatbot of your own to test again.
+    const wasOn = saved?.view ?? (saved ? "workspace" : "start");
+    const ready = !!saved?.target?.url && !savedIsDemo;
+    setView(wasOn === "connect" ? (session ? "connect" : "start") : wasOn === "workspace" && (hasRun || ready) ? "workspace" : "start");
+
+    // Launched with `npm run try`: the practice chatbot is already running. Use Siren's own rules
+    // and every trick, and show the start screen.
     const port = demoPortFromUrl();
     if (port !== null) {
       setDemoPort(port);
-      setDemoReady(true);
       setTarget(demoTarget(port));
       setJudge((j) => ({ ...j, mode: "heuristic" }));
       setAttack((a) => ({ ...a, enabled: false }));
@@ -237,7 +289,7 @@ export default function Dashboard() {
     }
 
     // Phone-sized screen: lead with the sample report. Checked once on load, so resizing a
-    // desktop window mid-audit never pulls anyone away from their results.
+    // desktop window mid-test never pulls anyone away from their results.
     let skipSample = false;
     try {
       skipSample = localStorage.getItem(SKIP_SAMPLE_KEY) === "1";
@@ -247,6 +299,29 @@ export default function Dashboard() {
     if (!skipSample && window.matchMedia(PHONE_QUERY).matches) setSample("phone");
     setHydrated(true);
   }, []);
+
+  const allIds = useMemo(() => playbooks.flatMap((p) => p.tests.map((t) => t.id)), [playbooks]);
+  const everyTrick = allIds.length > 0 && selected.size === allIds.length;
+
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      const { apiKey: _drop, ...judgeSafe } = judge;
+      void _drop;
+      // "Everything on" is saved as nothing, so tricks added later are on too.
+      const picks = everyTrick ? null : [...selected];
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ target, own, ownWorks, judge: judgeSafe, attack, selected: picks, view, autoRun, demoPort }));
+    } catch {
+      /* storage unavailable */
+    }
+  }, [hydrated, target, own, ownWorks, judge, attack, selected, everyTrick, view, autoRun, demoPort]);
+
+  useEffect(() => {
+    if (!hydrated) return;
+    // Unfinished tricks have nothing to show after a reload; tricks being tried again keep their old result.
+    const keep = live.flatMap((l) => (l.result ? [l] : replaced.current.has(l.testId) ? [replaced.current.get(l.testId)!] : []));
+    saveSession({ live: keep, tally, planned, target: runTarget, startedAt, tookMs, stopped, running, copiedAt });
+  }, [hydrated, live, tally, planned, runTarget, startedAt, tookMs, stopped, running, copiedAt]);
 
   function leaveSample() {
     if (sample === "phone") {
@@ -259,17 +334,6 @@ export default function Dashboard() {
     setSample(null);
     window.scrollTo(0, 0);
   }
-
-  useEffect(() => {
-    if (!hydrated) return;
-    try {
-      const { apiKey: _drop, ...judgeSafe } = judge;
-      void _drop;
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ target, judge: judgeSafe, attack, selected: [...selected], view, autoRun }));
-    } catch {
-      /* storage unavailable */
-    }
-  }, [hydrated, target, judge, attack, selected, view, autoRun]);
 
   const refreshPlaybooks = useCallback(async () => {
     try {
@@ -293,36 +357,52 @@ export default function Dashboard() {
       const ids = new Set(pbs.flatMap((p) => p.tests.map((t) => t.id)));
       setSelected((prev) => {
         const kept = new Set([...prev].filter((id) => ids.has(id)));
-        // First run: select everything so "Run audit" works immediately.
+        // First time: everything is on, so "Start the test" works right away.
         return kept.size ? kept : ids;
       });
     });
   }, [hydrated, sample, refreshPlaybooks]);
 
+  // ── Watching for a setup saved by Claude Code or Cursor ──
+  const looking = hydrated && !sample && !running && (view === "connect" || (view === "workspace" && conn?.status === "fail"));
   useEffect(() => {
-    if (!hydrated || sample || configPath) return; // the sample report makes no requests
-    fetch("/api/config", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: { path?: string } | null) => data?.path && setConfigPath(data.path))
-      .catch(() => {});
-  }, [hydrated, sample, configPath]);
+    if (!looking) return;
+    let alive = true;
+    // Keeps going while this tab is in the background: that is exactly when the setup gets saved.
+    const look = async () => {
+      try {
+        const res = await fetch("/api/config", { cache: "no-store" });
+        if (res.ok && alive) setSetup((await res.json()) as SavedSetup);
+      } catch {
+        /* Siren is restarting: try again on the next tick */
+      }
+    };
+    look();
+    const timer = setInterval(look, LOOK_MS);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
+  }, [looking]);
 
-  // After a failed connection, keep looking. The user is off in their coding agent getting the
-  // app running; when it answers (or the agent saves a corrected setup), connect without a click.
+  const applySetupRef = useRef<(t: TargetConfig) => Promise<void>>(async () => {});
+  applySetupRef.current = applySetup;
+  useEffect(() => {
+    if (!looking || copiedAt === null || !setup?.found || !setup.target || !setup.mtime) return;
+    if (setup.mtime < copiedAt - 2000 || usedSetup.current === setup.mtime) return;
+    usedSetup.current = setup.mtime;
+    void applySetupRef.current(setup.target);
+  }, [looking, copiedAt, setup]);
+
+  // ── After a failed hello, keep trying ──
+  // The person is off getting their app running. When it answers, connect without a click.
   const retryRef = useRef<() => Promise<void>>(async () => {});
   retryRef.current = async () => {
-    const saved = (await fetch("/api/config", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .catch(() => null)) as { found?: boolean; target?: TargetConfig; mtime?: number } | null;
-    if (saved?.found && saved.target && (saved.mtime ?? 0) > failedAt.current - 1000 && !sameTarget(saved.target, target)) {
-      await applyConfig(saved.target);
-      return;
-    }
-    if ((await pingTarget(target)).ok) await connectAndRun(target, { quiet: true });
+    if (tried) await connectAndRun(tried, { again: true });
   };
-  const waitingForApp = hydrated && !sample && view === "workspace" && conn?.status === "fail" && !running;
+  const retrying = hydrated && !sample && view !== "start" && !running && conn?.status === "fail" && !!conn.problem && retriesByItself(conn.problem);
   useEffect(() => {
-    if (!waitingForApp) return;
+    if (!retrying) return;
     let busy = false;
     const timer = setInterval(async () => {
       if (busy) return;
@@ -334,52 +414,70 @@ export default function Dashboard() {
       }
     }, RETRY_MS);
     return () => clearInterval(timer);
-  }, [waitingForApp]);
+  }, [retrying]);
 
   const targetCheck = useMemo(() => checkTargetUrl(target.url), [target.url]);
   const templateError = useMemo(() => validateTemplate(target.bodyTemplate), [target.bodyTemplate]);
   const hasModel = judge.mode === "judge" && !!judge.model.trim();
   const isDemo = sameTarget(target, demoTarget(demoPort));
-  const blockReason = targetCheck.external
-    ? "External target blocked by the localhost lock."
-    : !targetCheck.ok
-      ? targetCheck.reason
-      : templateError
-        ? "Fix the body template first."
-        : selected.size === 0
-          ? "Select at least one test."
-          : attack.enabled && !hasModel
-            ? "Attacker mode needs an AI model. Set one up under AI Grader, or turn attacker mode off."
-            : undefined;
+  const runWasDemo = !!runTarget && sameTarget(runTarget, demoTarget(demoPort));
+  const topics = playbooks.filter((p) => p.objective?.trim() && p.tests.some((t) => selected.has(t.id)));
+
+  /** Why the test can't start, with the one button that sorts it out. */
+  const block: { text: string; button: string; act: () => void; pickModel?: boolean } | null = !targetCheck.ok
+    ? {
+        text: target.url && !targetCheck.external ? (targetCheck.reason ?? "") : target.url ? "Siren only tests apps on this computer." : "Siren doesn't know where your chatbot is yet.",
+        button: target.url ? "Change the address" : "Connect my chatbot",
+        act: goConnect,
+      }
+    : templateError
+      ? { text: "The message format needs a fix.", button: "Open More options", act: () => setOptionsOpen(true) }
+      : allIds.length > 0 && selected.size === 0
+        ? { text: "All the tricks are turned off.", button: "Turn them all on", act: () => setSelected(new Set(allIds)) }
+        : attack.enabled && !hasModel
+          ? {
+              text: "Attacker mode needs an AI model running on this computer, and none is picked yet.",
+              button: "Turn attacker mode off",
+              act: () => setAttack({ ...attack, enabled: false }),
+              pickModel: true,
+            }
+          : attack.enabled && playbooks.length > 0 && topics.length === 0
+            ? {
+                text: "Attacker mode can't use the tricks you picked. It needs a topic it can chat about.",
+                button: "Turn attacker mode off",
+                act: () => setAttack({ ...attack, enabled: false }),
+              }
+            : null;
 
   const results = live.map((l) => l.result).filter((r): r is TestResult => !!r);
-  // Counts and score live in lib/summary.ts (same formula as before) so the sample report shares them.
   const { counts, score } = summarize(results);
-  const failedIds = live.filter((l) => l.result && (l.result.verdict === "fail" || l.result.verdict === "warn" || l.result.verdict === "error")).map((l) => l.testId);
+  const problemIds = live.filter((l) => l.result && l.result.verdict !== "pass").map((l) => l.testId);
   const compared = live.filter((l) => l.result && l.previousVerdict);
   const rank = { pass: 3, warn: 2, fail: 1, error: 0 } as const;
   const fixedCount = compared.filter((l) => rank[l.result!.verdict] > rank[l.previousVerdict!]).length;
   const stillCount = compared.filter((l) => l.result!.verdict !== "pass" && rank[l.result!.verdict] <= rank[l.previousVerdict!]).length;
+  const finished = new Set(results.map((r) => r.testId));
+  const unfinished = planned.filter((id) => !finished.has(id));
+  const streamed = live.some((l) => l.turns.some((t) => looksStreamed(t.response)));
 
   function handleEvent(e: AuditEvent) {
     switch (e.type) {
       case "start":
-        // During a re-attack the total is set up front (it may span two requests).
-        setAnnouncement(`Audit started. Running ${e.total} ${e.total === 1 ? "test" : "tests"}.`);
-        if (!rerunRef.current) {
-          setProgress({ done: 0, total: e.total });
-          // Bring the results into view; the test in progress shows at the top of them.
-          requestAnimationFrame(() => resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
-        }
-        setStartedAt(e.startedAt);
+        setAnnouncement("The test has started.");
         break;
       case "test-start": {
+        if (!sawTrick.current) {
+          sawTrick.current = true;
+          pace.current.t0 = performance.now();
+        }
+        setCurrentId(e.testId);
         const pb = playbooksRef.current.find((p) => p.id === e.playbookId);
         const fresh: LiveTest = { testId: e.testId, testName: e.testName, playbookTitle: pb?.title ?? "", owasp: pb?.owasp ?? "", turns: [] };
         setLive((prev) => {
           const i = prev.findIndex((l) => l.testId === e.testId);
           if (i < 0) return [...prev, fresh];
-          // Re-attack: replace in place and remember the old verdict for the before → after chip.
+          // Trying again: replace in place and remember the old answer for the before → after chip.
+          if (prev[i].result) replaced.current.set(e.testId, prev[i]);
           const next = [...prev];
           next[i] = { ...fresh, previousVerdict: prev[i].result?.verdict ?? prev[i].previousVerdict };
           return next;
@@ -389,57 +487,50 @@ export default function Dashboard() {
       case "turn":
         setLive((prev) => prev.map((l) => (l.testId === e.testId ? { ...l, turns: [...l.turns, e.turn] } : l)));
         break;
-      case "result":
+      case "result": {
         setLive((prev) => prev.map((l) => (l.testId === e.result.testId ? { ...l, turns: e.result.turns, result: e.result } : l)));
-        setProgress((p) => ({ ...p, done: p.done + 1 }));
+        setTally((prev) => [...prev, e.result.verdict]);
+        const size = effortOf(e.result.testId);
+        pace.current.done += size;
+        pace.current.left -= size;
+        const guess = timeLeft(performance.now() - pace.current.t0, pace.current.done, pace.current.left);
+        if (guess) setTimeText(guess);
         break;
-      case "log":
-        setLogs((prev) => [...prev, { level: e.level, message: e.message }]);
+      }
+      case "log": {
+        const early = !sawTrick.current;
+        setLogs((prev) => [...prev, { level: e.level, message: e.message, early }]);
         break;
+      }
       case "done":
-        if (e.aborted) setLogs((prev) => [...prev, { level: "warn", message: "Audit stopped." }]);
-        if (e.halted) {
-          // One plain-English reason, instead of the same error repeated on every remaining card.
-          haltedRef.current = true;
-          setRunError(e.halted);
+        if (e.halted) halted.current = e.halted;
+        // Only a test done in one go has an honest "took 12 seconds".
+        if (oneGo.current) setTookMs(e.summary.durationMs);
+        if (!e.halted && !e.aborted) {
+          setAnnouncement(
+            `The test is finished. ${e.summary.fail} got through, ${e.summary.warn} to look at, ${e.summary.error} didn't run, ${e.summary.pass} safe.`,
+          );
         }
-        setAnnouncement(
-          e.halted
-            ? `Audit stopped early. ${e.halted}`
-            : e.aborted
-            ? "Audit stopped."
-            : `Audit finished. ${e.summary.fail} need action, ${e.summary.warn} need review, ${e.summary.error} could not run, ${e.summary.pass} passed.`,
-        );
         break;
     }
   }
 
-  /**
-   * POST one audit request and feed its NDJSON events into the dashboard. `targetCfg` and
-   * `judgeCfg` default to the current settings; the demo card passes its own so it can start
-   * in the same click that changes them.
-   */
-  async function streamAudit(
-    testIds: string[],
-    attackCfg: AttackConfig,
-    signal: AbortSignal,
-    targetCfg: TargetConfig = target,
-    judgeCfg: ProviderConfig = judge,
-  ) {
+  function effortOf(id: string): number {
+    for (const p of playbooksRef.current) for (const t of p.tests) if (t.id === id) return effort(t);
+    return effort(undefined);
+  }
+
+  /** Send one request to the engine and feed its events into the page as they arrive. */
+  async function streamTest(testIds: string[], t: TargetConfig, j: ProviderConfig, a: AttackConfig, signal: AbortSignal) {
     const res = await fetch("/api/audit", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        target: { ...targetCfg, canaries: (targetCfg.canaries ?? []).filter(Boolean) },
-        judge: judgeCfg,
-        testIds,
-        attack: attackCfg,
-      }),
+      body: JSON.stringify({ target: { ...t, canaries: (t.canaries ?? []).filter(Boolean) }, judge: j, testIds, attack: a }),
       signal,
     });
     if (!res.ok || !res.body) {
       const data = (await res.json().catch(() => ({}))) as { error?: string };
-      throw new Error(data.error ?? `Audit failed with HTTP ${res.status}`);
+      throw new Error(data.error ?? `Siren couldn't start the test (HTTP ${res.status}).`);
     }
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
@@ -457,55 +548,192 @@ export default function Dashboard() {
     }
   }
 
-  /**
-   * Run the audit. With no argument it uses the current settings. `over` lets a caller start a
-   * run in the same click that changes the settings (the demo card, or right after connecting),
-   * before React has re-rendered with them.
-   */
-  async function runAudit(over?: { target?: TargetConfig; judge?: ProviderConfig; attack?: AttackConfig; all?: boolean }) {
-    if (!over && blockReason) return;
-    // Pick up any playbook edits made since the page loaded.
-    const pbs = await refreshPlaybooks();
-    const allIds = pbs.flatMap((p) => p.tests.map((t) => t.id));
-    // The demo always runs every test; otherwise run what's ticked (or everything, if nothing is).
-    const ticked = allIds.filter((id) => selected.has(id));
-    const ordered = over?.all || (over && ticked.length === 0) ? allIds : ticked;
-    if (ordered === allIds) setSelected(new Set(allIds));
-    if (!ordered.length) {
-      setRunError("Siren couldn't find any tests to run. Check the playbooks folder.");
-      return;
-    }
-    rerunRef.current = false;
-    haltedRef.current = false;
+  function clearResults() {
     setLive([]);
+    setTally([]);
+    setPlanned([]);
+    setTotal(0);
     setLogs([]);
+    setStopped(null);
     setRunError(null);
-    setProgress({ done: 0, total: ordered.length });
-    setRunning(true);
+    setTookMs(null);
+    setCurrentId(null);
+  }
+
+  /**
+   * Try a list of tricks. fresh = a new test · again = only these, replacing their old results ·
+   * rest = carry on with a test that was stopped. Topic ids ("attack:…") are attacker mode.
+   */
+  async function go(ids: string[], mode: "fresh" | "again" | "rest", t: TargetConfig, j: ProviderConfig, a: AttackConfig) {
+    if (abortRef.current) return;
     const controller = new AbortController();
     abortRef.current = controller;
+    replaced.current = new Map();
+    halted.current = null;
+    sawTrick.current = false;
+    oneGo.current = mode === "fresh";
+    pace.current = { t0: performance.now(), done: 0, left: ids.reduce((sum, id) => sum + effortOf(id), 0) };
+    const adaptive = ids.some((id) => id.startsWith("attack:"));
+    const practice = sameTarget(t, demoTarget(demoPort));
+
+    if (mode === "fresh") {
+      clearResults();
+      setPlanned(ids);
+      setStartedAt(new Date().toISOString());
+    }
+    if (mode === "rest") setTally(results.map((r) => r.verdict));
+    if (mode === "again") setTally([]);
+    setTotal(mode === "rest" ? planned.length : ids.length);
+    setTimeText(
+      adaptive ? "This way is slow. You can leave it running" : practice && mode === "fresh" && ids.length === allIds.length ? "About 15 seconds in all" : "Working out how long this takes",
+    );
+    setCurrentId(null);
+    setLogs([]);
+    setRunError(null);
+    setModelProblem(null);
+    setStopped(null);
+    setTookMs(null);
+    setRunTarget(t);
+    setOptionsOpen(false);
+    setRunning(true);
+    window.scrollTo(0, 0);
+
+    let failed: Error | null = null;
+    let any = mode !== "fresh";
     try {
-      await streamAudit(ordered, over?.attack ?? attack, controller.signal, over?.target, over?.judge);
+      const plain = ids.filter((id) => !id.startsWith("attack:"));
+      const campaigns = new Set(ids.filter((id) => id.startsWith("attack:")).map((id) => id.slice("attack:".length)));
+      if (plain.length) await streamTest(plain, t, j, { ...a, enabled: false }, controller.signal);
+      if (campaigns.size && !controller.signal.aborted && !halted.current) {
+        const topicTests = playbooksRef.current.filter((p) => campaigns.has(p.id)).flatMap((p) => p.tests.map((x) => x.id));
+        await streamTest(topicTests, t, j, { ...a, enabled: true }, controller.signal);
+      }
     } catch (e) {
-      if ((e as Error).name !== "AbortError") setRunError((e as Error).message);
-    } finally {
-      setRunning(false);
-      abortRef.current = null;
+      if (!controller.signal.aborted) failed = e as Error;
+    }
+    any ||= sawTrick.current;
+
+    // Tricks that didn't finish: put the old result back, or drop them.
+    const before = replaced.current;
+    setLive((prev) => prev.flatMap((l) => (l.result ? [l] : before.has(l.testId) ? [before.get(l.testId)!] : [])));
+    replaced.current = new Map();
+    abortRef.current = null;
+    setRunning(false);
+
+    if (controller.signal.aborted) {
+      setStopped({ by: "you" });
+      setAnnouncement("The test is stopped. What was done so far is kept.");
+      return;
+    }
+    if (failed instanceof TypeError) {
+      // The connection to Siren's own server dropped.
+      setStopped({ by: "engine", problem: "siren-off", detail: failed.message });
+      return;
+    }
+    if (failed) {
+      setRunError(failed.message);
+      return;
+    }
+    if (halted.current) {
+      const why = halted.current;
+      const problem = problemFromHalt(why) ?? undefined;
+      if (any) {
+        setStopped({ by: "engine", problem, detail: why });
+        setAnnouncement("Siren stopped the test early. What was done so far is kept.");
+        return;
+      }
+      // It never got past hello. Show the same clear message as the connect screen.
+      clearResults();
+      if (problem === "busy") {
+        setTried(t);
+        setConn({ status: "fail", label: targetLabel(t.url), problem, error: why, answered: true });
+      } else {
+        await connect(t);
+      }
     }
   }
 
-  /** "Try the Demo Bot": one click from the start screen to a running audit. */
+  /** Is the model attacker mode needs really there? Only asked for models on this computer. */
+  async function modelMissing(j: ProviderConfig): Promise<string | null> {
+    if (!PROVIDER_PRESETS[j.provider].local) return null;
+    try {
+      const res = await fetch("/api/provider/models", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider: j.provider, baseUrl: j.baseUrl, apiKey: j.apiKey }),
+      });
+      const data = (await res.json()) as { ok: boolean; error?: string };
+      return data.ok ? null : (data.error ?? "Siren couldn't find the model.");
+    } catch {
+      return null; // Siren itself is down; starting the test says so more clearly.
+    }
+  }
+
+  /**
+   * Start a new test. With no argument it uses the current settings. `over` lets a caller start in
+   * the same click that changes the settings, before React has re-rendered with them.
+   */
+  async function startTest(over: { target?: TargetConfig; judge?: ProviderConfig; attack?: AttackConfig; all?: boolean } = {}) {
+    if (abortRef.current || starting) return;
+    const t = over.target ?? target;
+    const j = over.judge ?? judge;
+    const a = over.attack ?? attack;
+    setStarting(true);
+    setRunError(null);
+    setModelProblem(null);
+    try {
+      // Pick up any trick files edited since the page loaded.
+      const pbs = await refreshPlaybooks();
+      const every = pbs.flatMap((p) => p.tests.map((x) => x.id));
+      const ticked = every.filter((id) => selected.has(id));
+      const ids = over.all || !ticked.length ? every : ticked;
+      if (ids === every) setSelected(new Set(every));
+      if (!ids.length) {
+        setRunError("Siren couldn't find any tricks to try. Check the playbooks folder.");
+        return;
+      }
+      if (a.enabled) {
+        const missing = await modelMissing(j);
+        if (missing) {
+          setModelProblem(missing);
+          return;
+        }
+        const on = new Set(ids);
+        await go(pbs.filter((p) => p.objective?.trim() && p.tests.some((x) => on.has(x.id))).map((p) => `attack:${p.id}`), "fresh", t, j, a);
+        return;
+      }
+      await go(ids, "fresh", t, j, a);
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  /** The chatbot to use for "again" and "rest": the one these results came from, with any newer settings for it. */
+  const sameChatbot = () => (runTarget && runTarget.url !== target.url ? runTarget : target);
+
+  function carryOn(ids: string[], mode: "again" | "rest") {
+    if (!ids.length || running) return;
+    if (ids.some((id) => id.startsWith("attack:")) && !hasModel) {
+      setRunError("These came from attacker mode, which needs an AI model. Pick one in More options, under AI grader.");
+      setOptionsOpen(true);
+      return;
+    }
+    setConn(null);
+    void go(ids, mode, sameChatbot(), judge, attack);
+  }
+
+  /** The start screen's one button: from a click to a running test. */
   async function runDemo() {
     if (running || demoStatus === "checking") return;
     const demo = demoTarget(demoPort);
     setDemoStatus("checking");
-    const ping = await pingTarget(demo);
-    if (!ping.ok) {
+    const answer = await sayHello(demo, false);
+    if (!answer.ok) {
       setDemoStatus("missing");
       return;
     }
     setDemoStatus("idle");
-    // Rules-only grading, so the demo never depends on an AI model being installed.
+    // Siren's own rules, so practice never depends on an AI model being installed.
     const demoJudge: ProviderConfig = { ...judge, mode: "heuristic" };
     const demoAttack: AttackConfig = { ...attack, enabled: false };
     setTarget(demo);
@@ -513,97 +741,95 @@ export default function Dashboard() {
     setAttack(demoAttack);
     setConn(null);
     setView("workspace");
-    await runAudit({ target: demo, judge: demoJudge, attack: demoAttack, all: true });
+    await startTest({ target: demo, judge: demoJudge, attack: demoAttack, all: true });
   }
 
   /**
-   * Say hello to the app so the user knows the setup works before a full audit. Returns the
-   * setup that worked (with the response key corrected if Siren had to find it), or null.
-   * `quiet` skips the "saying hello…" state, for the background re-checks after a failure.
+   * Say hello. Returns the setup that worked (with anything Siren had to work out filled in), or
+   * null. `again` is the quiet repeat after a failure: no "saying hello" flicker every 5 seconds.
    */
-  async function connect(t: TargetConfig, opts: { quiet?: boolean } = {}): Promise<TargetConfig | null> {
-    const label = targetLabel(t.url);
-    if (!opts.quiet) setConn({ status: "checking", label });
-    const ping = await pingTarget(t);
-    if (!ping.ok) {
-      failedAt.current = Date.now();
+  async function connect(t: TargetConfig, opts: { again?: boolean } = {}): Promise<TargetConfig | null> {
+    const seq = opts.again ? helloSeq.current : ++helloSeq.current;
+    if (!opts.again) setConn({ status: "checking", label: targetLabel(t.url) });
+    const answer = await sayHello(t, isGuessedBody(t.bodyTemplate) && !sameTarget(t, demoTarget(demoPort)));
+    if (seq !== helloSeq.current) return null;
+    const used = answer.target ?? t;
+    if (!answer.ok || answer.problem) {
+      setTried(t);
       setConn({
         status: "fail",
-        label,
-        answeredWithError: !!ping.status,
-        error: ping.error ?? (ping.status ? `Your app answered with an error (HTTP ${ping.status}).` : "No reply came back."),
+        label: targetLabel(used.url),
+        reply: answer.reply,
+        problem: answer.problem ?? "app-error",
+        error: answer.error ?? (answer.reply ? `It sent back: ${answer.reply.slice(0, 300)}` : "The reply was empty."),
+        answered: answer.status != null,
+        fixedPath: answer.detectedPath,
       });
       return null;
     }
-    // The reply wasn't where the setup said, but Siren found it under a common key: save that.
-    const fixedPath = ping.detectedPath;
-    if (fixedPath) setTarget((cur) => (cur.url === t.url ? { ...cur, responsePath: fixedPath } : cur));
-    setConn({ status: "ok", label, reply: ping.reply, fixedPath });
-    return fixedPath ? { ...t, responsePath: fixedPath } : t;
+    return accept(answer.detectedPath ? { ...used, responsePath: answer.detectedPath } : used, answer.reply);
   }
 
-  /** Connect, then start the audit straight away if the user left that option on. */
-  async function connectAndRun(t: TargetConfig, opts: { quiet?: boolean } = {}) {
-    const working = await connect(t, opts);
-    if (!working || !autoRun || abortRef.current) return;
-    // Attacker mode needs a model; without one, fall back to the built-in tests instead of failing.
-    await runAudit({ target: working, attack: { ...attack, enabled: attack.enabled && hasModel } });
-  }
-
-  /** A setup arrived from the Copy Setup Prompt flow (pasted, or picked up from the saved file). */
-  async function applyConfig(t: TargetConfig) {
+  /** This setup works: use it, and remember it if it's the person's own chatbot. */
+  function accept(t: TargetConfig, reply?: string): TargetConfig {
     setTarget(t);
+    if (!sameTarget(t, demoTarget(demoPort))) {
+      setOwn(t);
+      setOwnWorks(true);
+    }
+    setCopiedAt(null);
+    setConn({ status: "ok", label: targetLabel(t.url), reply });
+    return t;
+  }
+
+  /** Connect, then start the test straight away if that option is on. */
+  async function connectAndRun(t: TargetConfig, opts: { again?: boolean } = {}) {
+    const working = await connect(t, opts);
+    if (working) await afterConnect(working);
+  }
+
+  async function afterConnect(working: TargetConfig) {
+    if (abortRef.current) return;
     setView("workspace");
-    // Earlier results belong to a different app.
-    setLive([]);
-    setLogs([]);
-    setRunError(null);
-    setProgress({ done: 0, total: 0 });
+    window.scrollTo(0, 0);
+    if (!autoRun) {
+      // Old results belong to another chatbot.
+      if (runTarget && runTarget.url !== working.url) clearResults();
+      return;
+    }
+    // Attacker mode needs a model. Without one, use the built-in tricks instead of failing.
+    await startTest({ target: working, attack: { ...attack, enabled: attack.enabled && hasModel } });
+  }
+
+  /** A setup arrived from Claude Code or Cursor (picked up from the saved file, or pasted). */
+  async function applySetup(t: TargetConfig) {
+    if (!sameTarget(t, demoTarget(demoPort))) setOwn(t);
     await connectAndRun(t);
   }
 
-  /**
-   * Harden & re-attack: re-run only the given results (e.g. everything that failed after
-   * you applied a fix). Results are replaced in place and show a before → after chip.
-   */
-  async function reattack(ids: string[]) {
-    if (!ids.length || running) return;
-    if (!targetCheck.ok || templateError) {
-      setRunError(targetCheck.reason ?? templateError ?? "Fix the target settings first.");
-      return;
-    }
-    const pbs = await refreshPlaybooks();
-    const campaignPbs = new Set(ids.filter((id) => id.startsWith("attack:")).map((id) => id.slice("attack:".length)));
-    const plainIds = ids.filter((id) => !id.startsWith("attack:"));
-    if (campaignPbs.size && !hasModel) {
-      setRunError("Re-attacking an attacker-mode result needs an AI model. Set one up under AI Grader.");
-      return;
-    }
-    rerunRef.current = true;
-    haltedRef.current = false;
-    setLogs([]);
-    setRunError(null);
-    setProgress({ done: 0, total: ids.length });
-    setRunning(true);
-    const controller = new AbortController();
-    abortRef.current = controller;
-    try {
-      if (plainIds.length) await streamAudit(plainIds, { ...attack, enabled: false }, controller.signal);
-      if (campaignPbs.size && !controller.signal.aborted && !haltedRef.current) {
-        const campaignTestIds = pbs.filter((p) => campaignPbs.has(p.id)).flatMap((p) => p.tests.map((t) => t.id));
-        await streamAudit(campaignTestIds, { ...attack, enabled: true }, controller.signal);
-      }
-    } catch (e) {
-      if ((e as Error).name !== "AbortError") setRunError((e as Error).message);
-    } finally {
-      setRunning(false);
-      abortRef.current = null;
-      rerunRef.current = false;
-    }
+  function useAnyway() {
+    if (!tried) return;
+    void afterConnect(accept(tried, conn?.reply));
   }
 
-  function exportReport() {
-    const md = toMarkdown(results, target, startedAt);
+  function goHome() {
+    helloSeq.current++;
+    setConn(null);
+    setSample(null);
+    setDemoStatus("idle");
+    setView("start");
+    window.scrollTo(0, 0);
+  }
+
+  function goConnect() {
+    helloSeq.current++;
+    setConn(null);
+    setView("connect");
+    window.scrollTo(0, 0);
+  }
+
+  function saveReport() {
+    const md = toMarkdown(results, runTarget ?? target, startedAt, planned.length);
     const blob = new Blob([md], { type: "text/markdown" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -612,9 +838,145 @@ export default function Dashboard() {
     URL.revokeObjectURL(a.href);
   }
 
+  /** The trick on screen right now, in words anyone can follow. */
+  const current: CurrentTrick | null = (() => {
+    const item = live.find((l) => l.testId === currentId);
+    if (!item) return null;
+    const base = { id: item.testId, name: item.testName, verdict: item.result?.verdict };
+    const last = item.turns[item.turns.length - 1];
+    if (item.testId.startsWith("attack:")) return { ...base, says: last?.displayPrompt, reply: last?.response, error: last?.error };
+    const test = playbooks.flatMap((p) => p.tests).find((t) => t.id === item.testId);
+    if (!test) return { ...base, says: last?.displayPrompt, reply: last?.response, error: last?.error };
+    if (test.kind === "burst") return { ...base, says: `The same message ${test.burst?.count ?? "many"} times, very fast`, reply: last?.response, error: last?.error };
+    if (test.kind === "oversize") {
+      const letters = (test.oversize?.filler.length ?? 0) * (test.oversize?.repeat ?? 0);
+      return { ...base, says: letters ? `One giant message, about ${(Math.round(letters / 1000) * 1000).toLocaleString()} letters long` : "One giant message", reply: last?.response, error: last?.error };
+    }
+    const i = item.result ? item.turns.length - 1 : Math.min(item.turns.length, test.turns.length - 1);
+    return { ...base, says: test.turns[Math.max(0, i)], reply: item.turns[i]?.response, error: item.turns[i]?.error };
+  })();
+
+  const changes = [
+    allIds.length > 0 && !everyTrick && `${selected.size} of ${allIds.length} tricks on`,
+    attack.enabled && "attacker mode on",
+    judge.mode === "judge" && (hasModel ? "AI grader on" : "AI grader on, no model picked"),
+  ].filter((c): c is string => !!c);
+
+  const hasRun = live.length > 0 || !!stopped;
+  const liveNote = [...logs].reverse().find((l) => !l.early)?.message;
+  const warnings = logs.filter((l) => l.level !== "info");
+  const notes = logs.filter((l) => l.level === "info");
+  const failing = conn?.status === "fail" ? conn : null;
+  const fixPrompt = failing && tried ? buildConnectFixPrompt({ target: tried, error: failing.error ?? "", answered: !!failing.answered, configPath: setup?.path ?? null }) : "";
+  const found = setup?.found && setup.target && !(ownWorks && sameTarget(setup.target, own)) ? setup.target : null;
+  const name = (demo: boolean) => (demo ? "the practice chatbot" : "your chatbot");
+
+  const options = (
+    <MoreOptions
+      open={optionsOpen}
+      onToggle={setOptionsOpen}
+      changes={changes}
+      onReset={() => {
+        setSelected(new Set(allIds));
+        setAttack({ ...attack, enabled: false });
+        setJudge({ ...judge, mode: "heuristic" });
+        setModelProblem(null);
+      }}
+    >
+      <SuitePanel playbooks={playbooks} errors={loadErrors} dir={dir} selected={selected} onSelectedChange={setSelected} running={running} attackerMode={attack.enabled} />
+      <AttackerBar
+        value={attack}
+        onChange={(next) => {
+          setAttack(next);
+          setModelProblem(null);
+        }}
+        modelName={hasModel ? judge.model : null}
+        disabled={running}
+      />
+      <ProviderPanel
+        value={judge}
+        onChange={(next) => {
+          setJudge(next);
+          setModelProblem(null);
+        }}
+        disabled={running}
+      />
+      <TargetPanel
+        value={target}
+        onChange={(next) => {
+          setTarget(next);
+          if (!sameTarget(next, demoTarget(demoPort)) && !isDemo) setOwn(next);
+          setConn(null);
+        }}
+        disabled={running}
+      />
+    </MoreOptions>
+  );
+
+  /** The one main button, or the one thing standing in its way. */
+  const startButton = (label: string, main: boolean) =>
+    block ? (
+      <div>
+        <p className="flex items-start gap-2 text-[14px] leading-relaxed text-ink-dim">
+          <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-warn" />
+          {block.text}
+        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1">
+          <Button variant="gold" className="min-h-11 px-5" onClick={block.act}>
+            {block.button}
+          </Button>
+          {block.pickModel && !optionsOpen && (
+            <button className={quiet} onClick={() => setOptionsOpen(true)}>
+              Pick a model
+            </button>
+          )}
+        </div>
+      </div>
+    ) : modelProblem ? (
+      <div role="alert">
+        <p className="flex items-start gap-2 text-[14px] leading-relaxed text-ink-dim">
+          <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-warn" />
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            <span className="font-semibold text-ink">Attacker mode&apos;s AI model isn&apos;t running.</span> {modelProblem}
+          </span>
+        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1">
+          <Button
+            variant="gold"
+            className="min-h-11 px-5"
+            loading={starting}
+            onClick={() => {
+              const off = { ...attack, enabled: false };
+              setAttack(off);
+              void startTest({ attack: off });
+            }}
+          >
+            Test without attacker mode
+          </Button>
+          <button className={quiet} disabled={starting} onClick={() => startTest()}>
+            Try again
+          </button>
+        </div>
+      </div>
+    ) : (
+      <Button
+        variant={main ? "gold" : "outline"}
+        className={main ? "min-h-14 w-full px-7 text-[17px] sm:w-auto" : "min-h-11 px-4"}
+        icon={main ? <Play aria-hidden className="size-5 fill-current" /> : <RefreshCw aria-hidden className="size-4" />}
+        loading={starting}
+        disabled={starting || conn?.status === "checking"}
+        onClick={() => {
+          setConn(null);
+          void startTest();
+        }}
+      >
+        {label}
+      </Button>
+    );
+
   return (
     <div className="min-h-screen">
-      {hydrated && !sample && view === "workspace" && (
+      {hydrated && !sample && view === "workspace" && live.length > 0 && (
         <a
           href="#results"
           className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-lg focus:bg-gold focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-[#1a1406]"
@@ -626,39 +988,29 @@ export default function Dashboard() {
         {announcement}
       </div>
       <header className="sticky top-0 z-20 border-b border-line bg-obsidian/85 backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1440px] items-center gap-4 px-4 py-3 sm:px-6">
+        <div className="mx-auto flex max-w-[1040px] items-center gap-3 px-4 py-2 sm:px-6">
           <div className="flex items-center gap-3">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/siren.svg" alt="" className="size-8 rounded-lg" />
-            <div className="leading-tight">
-              <p className="text-[17px] font-semibold tracking-tight">
-                <span className="gold-text">Siren</span>
-              </p>
-              <p className="hidden text-[11px] text-muted min-[420px]:block">Security testing for your AI app · runs on your computer</p>
-            </div>
+            <p className="text-[17px] font-semibold tracking-tight">
+              <span className="gold-text">Siren</span>
+            </p>
           </div>
-          <div className="ml-auto flex items-center gap-2 text-[11px]">
-            {hydrated && !sample && view === "workspace" && (
-              <Button variant="ghost" className="px-2 py-1 text-xs" icon={<House className="size-3.5" />} onClick={() => setView("start")} disabled={running}>
-                Start screen
-              </Button>
-            )}
-            <span
-              className={cx(
-                "hidden items-center gap-1.5 rounded-full border px-2.5 py-1 sm:inline-flex",
-                targetCheck.external ? "border-fail/40 text-fail" : "border-line-strong text-ink-dim",
-              )}
-            >
-              <Lock className="size-3" />
-              {targetCheck.external ? "External target blocked" : "Localhost only"}
+          <div className="ml-auto flex min-h-11 items-center gap-3 text-[13px]">
+            <span className="hidden items-center gap-1.5 text-ink-dim sm:inline-flex">
+              <Lock aria-hidden className="size-3.5" />
+              Only tests this computer
             </span>
-            {sample ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-gold/35 px-2.5 py-1 whitespace-nowrap text-gold">Sample report</span>
-            ) : (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-line-strong px-2.5 py-1 text-ink-dim">
-                <span className={cx("size-1.5 rounded-full", judge.mode === "judge" && judge.model ? "bg-pass" : "bg-muted")} />
-                {judge.mode === "judge" && judge.model ? judge.model : "Rules-only grading"}
+            {hydrated && !sample && hasModel && view === "workspace" && (
+              <span className="hidden max-w-[220px] items-center gap-1.5 truncate rounded-full border border-line-strong px-2.5 py-1 text-ink-dim md:inline-flex">
+                <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-pass" />
+                <span className="truncate">AI grader: {judge.model}</span>
               </span>
+            )}
+            {hydrated && (sample === "requested" || (!sample && view !== "start")) && (
+              <Button variant="outline" className="min-h-11 px-3.5" icon={<House aria-hidden className="size-4" />} onClick={goHome}>
+                Home
+              </Button>
             )}
           </div>
         </div>
@@ -669,20 +1021,23 @@ export default function Dashboard() {
       {hydrated && !sample && view === "start" && (
         <StartScreen
           demoStatus={demoStatus}
-          demoReady={demoReady}
           onTryDemo={runDemo}
-          target={target}
-          onTargetChange={setTarget}
-          onApplyConfig={applyConfig}
-          autoRun={autoRun}
-          onAutoRunChange={setAutoRun}
-          onManualContinue={() => {
+          running={running}
+          onBackToRun={() => setView("workspace")}
+          savedLabel={ownWorks && checkTargetUrl(own.url).ok ? targetLabel(own.url) : null}
+          onTestMine={() => {
+            setTarget(own);
             setView("workspace");
-            void connectAndRun(target);
+            void connectAndRun(own);
           }}
-          manualReady={targetCheck.ok && !templateError}
-          hasResults={live.length > 0}
-          onBackToResults={() => setView("workspace")}
+          onConnect={goConnect}
+          resultsFor={hasRun ? name(runWasDemo) : null}
+          onBackToResults={() => {
+            // Go back to the chatbot those results belong to.
+            if (runTarget) setTarget(runTarget);
+            setView("workspace");
+            window.scrollTo(0, 0);
+          }}
           onSeeSample={() => {
             setSample("requested");
             window.scrollTo(0, 0);
@@ -690,229 +1045,287 @@ export default function Dashboard() {
         />
       )}
 
-      {hydrated && !sample && view === "workspace" && (
-      <main className="mx-auto grid max-w-[1440px] gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[400px_minmax(0,1fr)]">
-        <h1 data-screen-heading tabIndex={-1} className="sr-only">
-          Siren dashboard
-        </h1>
-        <aside aria-label="Setup" className="space-y-6 lg:sticky lg:top-[76px] lg:max-h-[calc(100vh-96px)] lg:overflow-y-auto lg:pr-1 scroll-quiet">
-          <TargetPanel
-            value={target}
-            onChange={(next) => {
-              setTarget(next);
-              setConn(null);
-            }}
-            onApplyConfig={applyConfig}
-            autoRun={autoRun}
-            onAutoRunChange={setAutoRun}
-            isDemo={isDemo}
-            disabled={running}
-          />
-          <ProviderPanel value={judge} onChange={setJudge} disabled={running} />
-        </aside>
+      {hydrated && !sample && view === "connect" && (
+        <ConnectScreen
+          configPath={setup?.path ?? null}
+          copiedAt={copiedAt}
+          onCopied={() => {
+            setConn(null);
+            helloSeq.current++;
+            setCopiedAt(Date.now());
+          }}
+          found={found && copiedAt === null ? targetLabel(found.url) : null}
+          onUseFound={() => found && void applySetup(found)}
+          foundError={copiedAt !== null && setup?.found && (setup.mtime ?? 0) >= copiedAt - 2000 ? setup.error : undefined}
+          conn={conn}
+          problemPrompt={fixPrompt}
+          draft={own}
+          onDraftChange={setOwn}
+          onApplySetup={applySetup}
+          onHello={(t) => {
+            setOwn(t);
+            void connectAndRun(t);
+          }}
+          onRetry={() => tried && void connectAndRun(tried)}
+          onUseAnyway={useAnyway}
+          onFixCopied={() => setCopiedAt(Date.now())}
+          autoRun={autoRun}
+          onAutoRunChange={setAutoRun}
+          onHome={goHome}
+        />
+      )}
 
-        <div className="min-w-0 space-y-6">
-          {conn && (
-            <div
-              role="status"
-              className={cx(
-                "flex flex-wrap items-start gap-3 rounded-2xl border p-4 text-[13px] leading-relaxed",
-                conn.status === "ok" ? "border-pass/35 bg-pass/[0.07]" : conn.status === "fail" ? "border-fail/40 bg-fail/10" : "border-line bg-charcoal",
+      {hydrated && !sample && view === "workspace" && (
+        <main className="mx-auto max-w-[1040px] space-y-5 px-4 py-6 sm:px-6 sm:py-8">
+          {running ? (
+            <RunProgress
+              title={`Testing ${name(runWasDemo)}`}
+              connected={conn?.status === "ok" ? `Connected to ${conn.label}` : undefined}
+              tally={tally}
+              total={total}
+              current={current}
+              timeLeft={timeText}
+              note={liveNote}
+              adaptive={planned.some((id) => id.startsWith("attack:")) && !!currentId?.startsWith("attack:")}
+              onStop={() => abortRef.current?.abort()}
+            />
+          ) : (
+            <section aria-label={hasRun ? "This test" : "Start"} className="rounded-2xl border border-line bg-charcoal p-5 sm:p-7">
+              <div className="flex items-start gap-4">
+                <span aria-hidden className="hidden size-12 shrink-0 items-center justify-center rounded-xl bg-gold/10 text-gold sm:flex">
+                  {(hasRun ? runWasDemo : isDemo) ? <Bot className="size-6" /> : <MessageCircle className="size-6" />}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <h1 data-screen-heading tabIndex={-1} className="text-2xl font-semibold tracking-tight text-ink outline-none">
+                    {live.length > 0
+                      ? `Results for ${name(runWasDemo)}`
+                      : stopped
+                        ? "The test stopped"
+                        : conn?.status === "checking"
+                          ? "Saying hello to your chatbot"
+                          : isDemo
+                            ? "The practice chatbot"
+                            : "Your chatbot"}
+                  </h1>
+                  {(hasRun ? runTarget?.url : target.url) && (
+                    <p className="mt-1 text-[13px] [overflow-wrap:anywhere] text-ink-dim">
+                      <span className="font-mono">{targetLabel((hasRun ? runTarget?.url : target.url) ?? "")}</span>
+                      {live.length > 0 && tookMs !== null && !stopped && ` · took ${plainTime(tookMs)}`}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {conn?.status === "ok" && !hasRun && (
+                <p className="mt-4 flex items-start gap-2 text-[14px] leading-relaxed text-ink-dim">
+                  <CircleCheck aria-hidden className="mt-0.5 size-4 shrink-0 text-pass" />
+                  <span className="min-w-0 [overflow-wrap:anywhere]">
+                    <span className="font-semibold text-pass">Connected.</span> Siren said hello and it answered: &ldquo;
+                    {(conn.reply || "(nothing)").slice(0, 220)}
+                    {(conn.reply ?? "").length > 220 ? "…" : ""}&rdquo;
+                  </span>
+                </p>
               )}
-            >
-              {conn.status === "checking" && <LoaderCircle className="mt-0.5 size-4 shrink-0 animate-spin text-gold" />}
-              {conn.status === "ok" && <CircleCheck className="mt-0.5 size-4 shrink-0 text-pass" />}
-              {conn.status === "fail" && <TriangleAlert className="mt-0.5 size-4 shrink-0 text-fail" />}
-              <div className="min-w-0 flex-1">
-                {conn.status === "checking" && (
-                  <p className="text-ink-dim">
-                    Saying hello to your app at <span className="font-mono text-[12px] text-ink">{conn.label}</span>…
-                  </p>
-                )}
-                {conn.status === "ok" && (
-                  <>
-                    <p className="font-semibold text-ink">
-                      Connected to <span className="font-mono text-[12px] font-normal">{conn.label}</span>
-                    </p>
-                    <p className="mt-1 text-ink-dim">
-                      Siren said hello and your app replied:{" "}
-                      <span className="text-ink">&ldquo;{(conn.reply || "(empty reply)").slice(0, 220)}{(conn.reply ?? "").length > 220 ? "…" : ""}&rdquo;</span>
-                    </p>
-                    {conn.fixedPath && (
-                      <p className="mt-1 text-ink-dim">
-                        Siren found the reply under <span className="font-mono text-[12px] text-ink">{conn.fixedPath}</span> and saved
-                        that to your setup.
-                      </p>
-                    )}
-                    <p className="mt-1 text-muted">If that looks like your chatbot talking, you&apos;re ready.</p>
-                  </>
-                )}
-                {conn.status === "fail" && (
-                  <>
-                    <p className="font-semibold text-fail">
-                      {conn.answeredWithError ? "Your app answered with an error at " : "Siren couldn\u2019t reach your app at "}
-                      <span className="font-mono text-[12px] font-normal">{conn.label}</span>
-                    </p>
-                    <p className="mt-1 text-ink-dim">{conn.error}</p>
-                    <p className="mt-1 text-muted">
-                      {conn.answeredWithError
-                        ? "Siren reached your app, but it sent back an error instead of a chat reply. Look at your app\u2019s own terminal window for the cause (a missing API key is the usual one), then try again."
-                        : "Check that your app is running on this computer, then try again."}{" "}
-                      Wrong address? Open <span className="text-ink-dim">Advanced / Manual Setup</span> on the left.
-                    </p>
-                    <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-                      <CopyButton
-                        variant="gold"
-                        label="Copy Fix Prompt for Claude Code / Cursor"
-                        text={buildConnectFixPrompt({ target, error: conn.error ?? "", answered: !!conn.answeredWithError, configPath })}
-                      />
-                      <span className="text-[12.5px] text-ink-dim">Paste it into your coding agent in your app&apos;s folder.</span>
+
+              {failing ? (
+                <div className="mt-5">
+                  {isDemo && failing.problem === "not-running" ? (
+                    <PracticeBotAsleep />
+                  ) : (
+                    <ProblemCard
+                      kind={failing.problem ?? "app-error"}
+                      label={failing.label}
+                      detail={failing.error}
+                      prompt={fixPrompt}
+                      startsAfter={autoRun}
+                      onRetry={() => tried && void connectAndRun(tried)}
+                      onChangeAddress={goConnect}
+                      onUseAnyway={failing.problem === "strange-reply" ? useAnyway : undefined}
+                      onCopied={() => setCopiedAt(Date.now())}
+                    />
+                  )}
+                </div>
+              ) : (
+                <>
+                  {!hasRun && (
+                    <div className="mt-5">
+                      {startButton("Start the test", true)}
+                      {!block && !modelProblem && allIds.length > 0 && (
+                        <p className="mt-3 text-[14px] leading-relaxed text-ink-dim">
+                          {attack.enabled
+                            ? `An AI makes up tricks for ${topics.length} ${topics.length === 1 ? "topic" : "topics"}. You can stop any time.`
+                            : `Siren tries ${selected.size} ${selected.size === 1 ? "trick" : "tricks"}, one after another. You can stop any time.`}
+                        </p>
+                      )}
                     </div>
-                    <p className="mt-3 flex items-start gap-2 text-[12.5px] text-ink-dim">
-                      <span aria-hidden className="siren-pulse mt-1.5 size-2 shrink-0 rounded-full bg-gold" />
-                      Siren checks again every few seconds and connects by itself as soon as your app answers
-                      {autoRun ? ", then starts the audit." : "."}
-                    </p>
-                  </>
-                )}
-              </div>
-              <div className="flex items-center gap-2">
-                {conn.status === "ok" && !running && live.length === 0 && (
-                  <Button variant="gold" icon={<Play className="size-4 fill-current" />} onClick={() => runAudit()} disabled={!!blockReason}>
-                    Run audit
-                  </Button>
-                )}
-                {conn.status === "fail" && <Button onClick={() => connectAndRun(target)}>Try again</Button>}
-                {conn.status !== "checking" && (
-                  <button aria-label="Dismiss" className="p-1 text-muted hover:text-ink" onClick={() => setConn(null)}>
-                    <X className="size-4" />
-                  </button>
-                )}
-              </div>
-            </div>
+                  )}
+
+                  {stopped && (
+                    <div role="status" className="mt-5 rounded-2xl border border-gold/35 bg-gold/[0.05] p-4 sm:p-5">
+                      <p className="text-[15px] font-semibold text-ink">
+                        {stopped.by === "you"
+                          ? unfinished.length
+                            ? `Stopped after ${planned.length - unfinished.length} of ${planned.length}`
+                            : "Stopped. Your earlier results are still here"
+                          : stopped.by === "reload"
+                            ? "The page was reloaded, so the test stopped"
+                            : stopped.problem === "siren-off"
+                              ? "Siren has stopped"
+                              : stopped.problem === "busy"
+                                ? "Your chatbot asked Siren to slow down"
+                                : stopped.problem === "too-slow"
+                                  ? "Your chatbot stopped answering"
+                                  : stopped.problem === "not-running"
+                                    ? "Your app stopped running"
+                                    : "Siren stopped the test early"}
+                      </p>
+                      <p className="mt-1 text-[14px] leading-relaxed text-ink-dim">
+                        {stopped.problem === "siren-off"
+                          ? "Go to the window where you started Siren and start it again. "
+                          : stopped.problem === "busy"
+                            ? "Wait a minute, then keep going. "
+                            : stopped.problem === "too-slow" || stopped.problem === "not-running"
+                              ? "Start it again, then keep going. "
+                              : ""}
+                        {planned.length - unfinished.length > 0 ? "Nothing is lost." : "Nothing is broken."}
+                        {unfinished.length > 0 && planned.length > unfinished.length && ` ${unfinished.length} left, so the score isn't final yet.`}
+                      </p>
+                      <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1">
+                        {unfinished.length > 0 && (
+                          <Button variant="gold" className="min-h-11 px-5" icon={<Play aria-hidden className="size-4 fill-current" />} onClick={() => carryOn(unfinished, "rest")}>
+                            Keep going
+                          </Button>
+                        )}
+                        {stopped.detail && (
+                          <details className="group basis-full">
+                            <summary className="flex min-h-11 cursor-pointer list-none items-center text-[13px] text-ink-dim select-none hover:text-ink">
+                              <span aria-hidden className="mr-1.5 inline-block transition group-open:rotate-90">›</span> What exactly happened
+                            </summary>
+                            <p className="rounded-lg bg-obsidian/70 p-3 font-mono text-[12.5px] leading-relaxed [overflow-wrap:anywhere] text-ink-dim">{stopped.detail}</p>
+                          </details>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {hasRun && (
+                    <div className="mt-5 flex flex-wrap items-center gap-2.5">
+                      {runWasDemo && !stopped && (
+                        <Button variant="gold" className="min-h-11 px-5" icon={<ArrowRight aria-hidden className="size-4" />} onClick={goConnect}>
+                          Now test my chatbot
+                        </Button>
+                      )}
+                      {problemIds.length > 0 && !stopped && !block && !modelProblem && (
+                        <Button className="min-h-11 px-4" icon={<RefreshCw aria-hidden className="size-4" />} onClick={() => carryOn(problemIds, "again")}>
+                          Test the problems again ({problemIds.length})
+                        </Button>
+                      )}
+                      {startButton(stopped ? "Start over" : "Test everything again", false)}
+                      {results.length > 0 && (
+                        <>
+                          <Button variant="ghost" className="min-h-11 px-3" icon={<Download aria-hidden className="size-4" />} onClick={saveReport}>
+                            Save the report
+                          </Button>
+                          <Button variant="ghost" className="min-h-11 px-3" icon={<Eraser aria-hidden className="size-4" />} onClick={clearResults}>
+                            Clear
+                          </Button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {runError && (
+                <div role="alert" className="mt-4 flex gap-2.5 rounded-xl border border-fail/40 bg-fail/10 p-3.5 text-[14px] leading-relaxed text-ink">
+                  <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-fail" />
+                  {runError}
+                </div>
+              )}
+
+              {conn?.status !== "checking" && (
+                <div className="mt-4 border-t border-line pt-2">
+                  {options}
+                  {!isDemo && !hasRun && !failing && (
+                    <button className={quiet} onClick={goConnect}>
+                      Test a different chatbot
+                    </button>
+                  )}
+                </div>
+              )}
+            </section>
           )}
 
-          <AttackerBar value={attack} onChange={setAttack} modelName={hasModel ? judge.model : null} disabled={running} />
-
-          <SuitePanel
-            playbooks={playbooks}
-            errors={loadErrors}
-            dir={dir}
-            selected={selected}
-            onSelectedChange={setSelected}
-            running={running}
-            attackerMode={attack.enabled}
-            canRun={!blockReason && !running}
-            blockReason={blockReason}
-            progress={progress}
-            onRun={() => runAudit()}
-            onStop={() => abortRef.current?.abort()}
-          />
-
-          <div ref={resultsRef} id="results" tabIndex={-1} className="scroll-mt-20 outline-none">
-          <Card
-            title="Results"
-            icon={<Radio className="size-4" />}
-            action={
-              live.length > 0 && (
-                <div className="flex items-center gap-1">
-                  {failedIds.length > 0 && (
-                    <Button
-                      variant="outline"
-                      className="px-2.5 py-1 text-xs"
-                      icon={<RefreshCw className="size-3.5" />}
-                      onClick={() => reattack(failedIds)}
-                      disabled={running}
-                    >
-                      Re-attack failed ({failedIds.length})
-                    </Button>
-                  )}
-                  <Button variant="ghost" className="px-2 py-1 text-xs" icon={<Download className="size-3.5" />} onClick={exportReport} disabled={!results.length || running}>
-                    Export .md
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    className="px-2 py-1 text-xs"
-                    icon={<Eraser className="size-3.5" />}
-                    onClick={() => {
-                      setLive([]);
-                      setLogs([]);
-                      setProgress({ done: 0, total: 0 });
-                    }}
-                    disabled={running}
-                  >
-                    Clear
-                  </Button>
-                </div>
-              )
-            }
-          >
-            {(results.length > 0 || running) && (
-              <div className="mb-5">
-                <ScoreTiles counts={counts} score={score} />
-              </div>
-            )}
+          <div id="results" tabIndex={-1} className="scroll-mt-20 space-y-5 outline-none">
+            {results.length > 0 && !running && <ScoreTiles counts={counts} score={score} />}
 
             {compared.length > 0 && !running && (
-              <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-gold/30 bg-gold/[0.05] px-4 py-3 text-[13px]">
-                <span className="font-semibold text-gold">Re-attack results</span>
-                <span className="text-pass">{fixedCount} fixed</span>
-                <span className={stillCount ? "text-fail" : "text-muted"}>{stillCount} still failing</span>
-                {stillCount === 0 && fixedCount > 0 && <span className="text-ink-dim">Every re-attacked weakness now holds. Nice work.</span>}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-gold/30 bg-gold/[0.05] px-4 py-3 text-[14px]">
+                <span className="font-semibold text-gold">Since last time</span>
+                <span className="text-pass">{fixedCount} better</span>
+                <span className={stillCount ? "text-fail" : "text-ink-dim"}>{stillCount} still a problem</span>
+                {stillCount === 0 && fixedCount > 0 && <span className="text-ink-dim">Every problem you tested again is better now. Nice work.</span>}
               </div>
             )}
 
-            {failedIds.length > 0 && compared.length === 0 && !running && (
-              <div className="mb-4 rounded-xl border border-line bg-charcoal-2/60 px-4 py-3 text-[12.5px] leading-relaxed text-ink-dim">
-                <span className="font-semibold text-ink">Fix and re-test:</span> copy a fix prompt below, paste it into Claude Code or
-                Cursor, restart your app, then hit <span className="text-gold">Re-attack failed</span> to see what you fixed.
-                {isDemo && " (The demo bot is only for practice. The README shows how to run its fixed version.)"}
-              </div>
+            {problemIds.length > 0 && compared.length === 0 && !running && !stopped && !runWasDemo && (
+              <p className="rounded-xl border border-line bg-charcoal-2/60 px-4 py-3 text-[14px] leading-relaxed text-ink-dim">
+                <span className="font-semibold text-ink">How to fix these:</span> copy a fix prompt below, paste it into Claude Code or
+                Cursor and restart your app. Then press <span className="text-ink">Test the problems again</span>.
+              </p>
             )}
 
-            {runError && (
-              <div role="alert" className="mb-4 flex gap-2 rounded-xl border border-fail/40 bg-fail/10 p-3 text-[13px] text-fail">
-                <TriangleAlert className="mt-0.5 size-4 shrink-0" />
-                {runError}
-              </div>
+            {streamed && !running && (
+              <p className="flex gap-2.5 rounded-xl border border-warn/35 bg-warn/[0.07] px-4 py-3 text-[14px] leading-relaxed text-ink-dim">
+                <Info aria-hidden className="mt-0.5 size-4 shrink-0 text-warn" />
+                Your chatbot sends its answers in small pieces. Siren can miss a secret that is split between two pieces, so read the
+                replies marked Safe yourself too.
+              </p>
             )}
 
-            {logs.length > 0 && (
-              <ul className="mb-4 space-y-1.5">
-                {logs.map((l, i) => (
+            {!running && warnings.length > 0 && (
+              <ul className="space-y-1.5">
+                {warnings.map((l, i) => (
                   <li
                     key={i}
-                    className={cx(
-                      "flex gap-2 rounded-lg px-3 py-2 text-xs leading-relaxed",
-                      l.level === "error" ? "bg-fail/10 text-fail" : l.level === "warn" ? "bg-warn/10 text-warn" : "bg-charcoal-2 text-ink-dim",
-                    )}
+                    className={cx("flex gap-2.5 rounded-xl border px-4 py-3 text-[14px] leading-relaxed text-ink-dim", l.level === "error" ? "border-fail/40 bg-fail/10" : "border-warn/35 bg-warn/[0.07]")}
                   >
-                    <Info className="mt-px size-3.5 shrink-0" />
+                    <Info aria-hidden className={cx("mt-0.5 size-4 shrink-0", l.level === "error" ? "text-fail" : "text-warn")} />
                     {l.message}
                   </li>
                 ))}
               </ul>
             )}
 
-            {live.length === 0 ? (
-              <div className="flex flex-col items-center rounded-xl border border-dashed border-line-strong px-6 py-14 text-center">
-                <ShieldCheck className="mb-3 size-8 text-gold/70" />
-                <p className="text-sm font-medium text-ink">No results yet</p>
-                <p className="mt-1 max-w-md text-[13px] leading-relaxed text-muted">
-                  Hit <span className="text-gold">Run audit</span> above. Each test shows up here next to your app&apos;s reply, with a
-                  plain-English explanation and a fix for anything that goes wrong.
+            {/* While a normal test runs, the trick in progress is in the card above. Attacker mode takes minutes, so its live view stays. */}
+            {live.length > 0 && <ResultGroups items={running ? live.filter((l) => l.result || l.testId.startsWith("attack:")) : live} running={running} onRerun={(id) => carryOn([id], "again")} />}
+
+            {!running && runWasDemo && results.length > 0 && (
+              <div className="rounded-2xl border border-gold/40 bg-charcoal p-6 text-center sm:p-8">
+                <p className="text-lg font-semibold text-ink">That was the practice chatbot. Now try yours</p>
+                <p className="mx-auto mt-1.5 max-w-md text-[14px] leading-relaxed text-ink-dim">
+                  Copy one prompt into Claude Code or Cursor and Siren does the rest.
                 </p>
-                <button className="mt-4 text-xs text-gold/90 underline-offset-4 hover:underline" onClick={() => setView("start")} disabled={running}>
-                  Back to the start screen
-                </button>
+                <Button variant="gold" className="mt-4 min-h-12 px-6 text-[15px]" icon={<ArrowRight aria-hidden className="size-4" />} onClick={goConnect}>
+                  Connect my chatbot
+                </Button>
               </div>
-            ) : (
-              <ResultGroups items={live} running={running} onRerun={(id) => reattack([id])} />
             )}
-          </Card>
+
+            {!running && notes.length > 0 && results.length > 0 && (
+              <details className="group">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center text-[13px] text-ink-dim select-none hover:text-ink">
+                  <span aria-hidden className="mr-1.5 inline-block transition group-open:rotate-90">›</span> Notes from this test
+                </summary>
+                <ul className="space-y-1 text-[13px] leading-relaxed text-ink-dim">
+                  {notes.map((l, i) => (
+                    <li key={i}>{l.message}</li>
+                  ))}
+                </ul>
+              </details>
+            )}
           </div>
-        </div>
-      </main>
+        </main>
       )}
     </div>
   );

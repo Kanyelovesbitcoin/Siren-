@@ -1,4 +1,4 @@
-// Judge-model providers: Ollama, LM Studio, and any OpenAI-compatible API (OpenRouter, OpenAI, vLLM...).
+// Where the AI grader and attacker mode get their model: Ollama, LM Studio, and any OpenAI-compatible API (OpenRouter, OpenAI, vLLM...).
 
 import type { ProviderConfig, ProviderId } from "./types";
 import type { ChatMessage } from "./template";
@@ -12,21 +12,21 @@ export const PROVIDER_PRESETS: Record<
     baseUrl: "http://localhost:11434",
     needsKey: false,
     local: true,
-    hint: "Run `ollama serve` and pull a model, e.g. `ollama pull llama3.1`.",
+    hint: "Open Ollama on this computer. No model yet? Type this in a terminal: ollama pull llama3.1",
   },
   lmstudio: {
     label: "LM Studio",
     baseUrl: "http://localhost:1234/v1",
     needsKey: false,
     local: true,
-    hint: "In LM Studio, open the Developer tab and start the local server.",
+    hint: "Open LM Studio, go to the Developer tab and start the server.",
   },
   openai: {
     label: "OpenRouter / OpenAI-compatible",
     baseUrl: "https://openrouter.ai/api/v1",
     needsKey: true,
     local: false,
-    hint: "Bring your own key. Responses from your app are sent to this provider for judging.",
+    hint: "Works with OpenRouter and other OpenAI-style services. Your chatbot's answers are sent to that service.",
   },
 };
 
