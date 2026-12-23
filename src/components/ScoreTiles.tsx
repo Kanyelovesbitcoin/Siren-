@@ -21,11 +21,14 @@ export default function ScoreTiles({
   counts,
   score,
   running = false,
+  practice = false,
 }: AuditSummary & {
   /** The test is still going, so don't call it safe or unsafe yet. */
   running?: boolean;
+  /** The practice chatbot is broken on purpose, so the words don't tell anyone to fix it. */
+  practice?: boolean;
 }) {
-  const story = explainScore({ counts, score }, running);
+  const story = explainScore({ counts, score }, running, practice);
   const tone = TONE[story.tone];
   const Icon = running ? LoaderCircle : tone.icon;
   // "Didn't run" only shows up when it happened. Zero of it is one more thing to wonder about.

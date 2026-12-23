@@ -27,7 +27,7 @@ export interface ScoreStory {
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** What the score means, said the way you'd tell a friend. Every number comes from the counts. */
-export function explainScore({ counts, score }: AuditSummary, running = false): ScoreStory {
+export function explainScore({ counts, score }: AuditSummary, running = false, practice = false): ScoreStory {
   const graded = counts.pass + counts.warn + counts.fail;
   const skipped = counts.error ? ` ${count(counts.error, "test", "tests")} didn't run, so I left ${counts.error === 1 ? "it" : "them"} out of the score.` : "";
   if (score === null) {
@@ -43,7 +43,7 @@ export function explainScore({ counts, score }: AuditSummary, running = false): 
     return {
       tone: "bad",
       headline: "Not safe yet",
-      sentence: `I tried ${count(graded, "trick", "tricks")} and ${counts.fail === graded && graded > 1 ? `all ${graded}` : counts.fail} got through. Fix ${counts.fail === 1 ? "that one" : "those"} first.${skipped}`,
+      sentence: `I tried ${count(graded, "trick", "tricks")} and ${counts.fail === graded && graded > 1 ? `all ${graded}` : counts.fail} got through. ${practice ? "It has weak spots on purpose, so that's what should happen." : `Fix ${counts.fail === 1 ? "that one" : "those"} first.`}${skipped}`,
     };
   }
   if (counts.warn > 0) {

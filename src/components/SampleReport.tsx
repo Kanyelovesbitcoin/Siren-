@@ -56,7 +56,7 @@ export default function SampleReport({
         </button>
       </div>
 
-      <ScoreTiles {...SUMMARY} />
+      <ScoreTiles {...SUMMARY} practice />
 
       {/* Same grouped list as the live dashboard. The first problem starts open. Read-only, so no Test again. */}
       <h2 className="sr-only">What I found</h2>

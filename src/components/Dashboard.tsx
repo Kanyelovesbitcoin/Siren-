@@ -1284,7 +1284,7 @@ export default function Dashboard() {
           )}
 
           <div id="results" tabIndex={-1} className="scroll-mt-20 space-y-5 outline-none">
-            {results.length > 0 && !running && <ScoreTiles counts={counts} score={unfinished.length ? null : score} />}
+            {results.length > 0 && !running && <ScoreTiles counts={counts} score={unfinished.length ? null : score} practice={runWasDemo} />}
 
             {streamed && !running && (
               <p className="flex gap-2.5 rounded-xl border border-warn/35 bg-warn/[0.07] px-4 py-3 text-[14px] leading-relaxed text-ink-dim">

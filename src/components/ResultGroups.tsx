@@ -172,11 +172,13 @@ export default function ResultGroups({
         <section aria-labelledby="do-this-first" className="rounded-2xl border border-gold/40 bg-gold/[0.06] p-4">
           <h3 id="do-this-first" className="flex items-center gap-2 text-[17px] font-semibold text-gold">
             {!first && <CircleCheck aria-hidden className="size-5" />}
-            {first ? "Do this first" : "Nothing to fix right now"}
+            {!first ? "Nothing to fix right now" : practice ? "This is practice, so there's nothing to fix" : "Do this first"}
           </h3>
           <p className="mt-1 text-[15px] leading-relaxed text-ink">
             {!first ? (
               "Test again whenever you change your chatbot, because a small change can open a new hole."
+            ) : practice ? (
+              <>With your own chatbot, you&apos;d start with &ldquo;{first.testName}&rdquo;. It&apos;s open below, so you can see what I&apos;d tell you.</>
             ) : first.result!.verdict === "error" ? (
               <>Some tests couldn&apos;t run. Start with &ldquo;{first.testName}&rdquo;. It&apos;s open below, and it says what went wrong.</>
             ) : (
@@ -186,7 +188,7 @@ export default function ResultGroups({
               </>
             )}
           </p>
-          {onRerunAll && notSafe.length > 1 && (
+          {onRerunAll && !practice && notSafe.length > 1 && (
             <Button className="mt-3" icon={<RefreshCw className="size-4" />} onClick={() => onRerunAll(notSafe)}>
               Fixed them? Test all {notSafe.length} again
             </Button>
@@ -239,7 +241,7 @@ export default function ResultGroups({
               </button>
             </h3>
             <p id={`group-${g.verdict}-help`} className="ml-[30px] text-[14px] leading-relaxed text-ink-dim">
-              {g.help}
+              {practice && g.verdict === "fail" ? "These tricks worked. The practice chatbot has these weak spots on purpose." : g.help}
             </p>
             {open && (
               <div className="mt-3 space-y-3">
