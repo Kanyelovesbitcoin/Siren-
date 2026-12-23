@@ -1309,7 +1309,7 @@ export default function Dashboard() {
             )}
 
             {/* While a normal test runs, the trick in progress is in the card above. Attacker mode takes minutes, so its live view stays. */}
-            {live.length > 0 && <ResultGroups items={running ? live.filter((l) => l.result || l.testId.startsWith("attack:")) : live} running={running} onRerun={(id) => reattack([id])} />}
+            {live.length > 0 && <ResultGroups items={running ? live.filter((l) => l.result || l.testId.startsWith("attack:")) : live} running={running} onRerun={(id) => reattack([id])} onRerunAll={reattack} practice={runWasDemo} />}
 
             {!running && runWasDemo && results.length > 0 && (
               <div className="rounded-2xl border border-gold/40 bg-charcoal p-6 text-center sm:p-8">
