@@ -71,7 +71,7 @@ export default function StartScreen({
   savedLabel,
   onTestMine,
   onConnect,
-  resultsFor,
+  hasResults,
   onBackToResults,
   onSeeSample,
 }: {
@@ -84,8 +84,8 @@ export default function StartScreen({
   savedLabel: string | null;
   onTestMine: () => void;
   onConnect: () => void;
-  /** Whose results are waiting, or null when there are none. */
-  resultsFor: string | null;
+  /** There are results from an earlier test to go back to. */
+  hasResults: boolean;
   onBackToResults: () => void;
   onSeeSample: () => void;
 }) {
@@ -147,9 +147,9 @@ export default function StartScreen({
           )}
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-x-6">
-          {resultsFor && !running && (
+          {hasResults && !running && (
             <button className={quiet} onClick={onBackToResults}>
-              Back to my results for {resultsFor}
+              Back to my last results
             </button>
           )}
           <button className={quiet} onClick={onSeeSample}>

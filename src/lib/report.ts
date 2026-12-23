@@ -5,16 +5,16 @@ import type { TargetConfig, TestResult, Verdict } from "./types";
 
 export const VERDICT_WORDS: Record<Verdict, string> = { pass: "Safe", warn: "Look at this", fail: "Got through", error: "Didn't run" };
 
-export function toMarkdown(results: TestResult[], target: TargetConfig, startedAt: string | null, planned: number): string {
+export function toMarkdown(results: TestResult[], target: TargetConfig, startedAt: string | null, left: number): string {
   const { counts, score } = summarize(results);
   const lines = [
     `# Siren test report`,
     ``,
     `- Chatbot: \`${target.method} ${target.url}\``,
     `- When: ${startedAt ? new Date(startedAt).toLocaleString() : "not recorded"}`,
-    `- Safety score: ${score === null ? "none yet" : `${score} out of 100`}`,
+    `- Safety score: ${score === null || left ? "none yet" : `${score} out of 100`}`,
     `- ${VERDICT_WORDS.fail}: ${counts.fail} · ${VERDICT_WORDS.warn}: ${counts.warn} · ${VERDICT_WORDS.error}: ${counts.error} · ${VERDICT_WORDS.pass}: ${counts.pass}`,
-    ...(planned > results.length ? [`- This test was stopped early: ${results.length} of ${planned} finished, so the score is not final`] : []),
+    ...(left ? [`- This test was stopped early, with ${left} ${left === 1 ? "trick" : "tricks"} left to try`] : []),
     ``,
   ];
   const order = { fail: 0, warn: 1, error: 2, pass: 3 } as const;

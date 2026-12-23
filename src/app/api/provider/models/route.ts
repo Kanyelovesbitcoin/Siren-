@@ -23,6 +23,7 @@ export async function POST(request: Request) {
         : err.name === "TimeoutError"
           ? `${preset.label} took too long to answer. ${preset.hint}`
           : err.message;
-    return json({ ok: false, error: message }, 502);
+    // Not a server error: "it isn't running" is a normal answer to this question.
+    return json({ ok: false, error: message });
   }
 }

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Cloud, Gavel, Plug } from "lucide-react";
 import ModelPicker, { isCloudModel, preferredModel } from "./ModelPicker";
 import { Button, Card, Input, Label, Select, cx } from "./ui";
@@ -64,11 +64,15 @@ export default function ProviderPanel({
     if (PROVIDER_PRESETS[p].local) void findModels(next);
   }
 
-  function pickGrader() {
-    const next: ProviderConfig = { ...value, mode: "judge" };
-    onChange(next);
-    if (preset.local && !models.length) void findModels(next);
-  }
+  // An AI grader was just asked for (here, or by turning attacker mode on): look for a model on this
+  // computer without being told to. An online one needs its key first.
+  const wanted = value.mode === "judge";
+  const looked = useRef(false);
+  useEffect(() => {
+    if (!wanted || looked.current) return;
+    looked.current = true;
+    if (PROVIDER_PRESETS[value.provider].local) void findModels(value);
+  });
 
   const modelOptions = models.length ? models : value.model ? [value.model] : [];
   const rulesOnly = value.mode === "heuristic";
@@ -107,7 +111,7 @@ export default function ProviderPanel({
             </span>
           </label>
           <label className={choice(!rulesOnly)}>
-            <input type="radio" name="siren-grading" className="sr-only" checked={!rulesOnly} disabled={disabled} onChange={pickGrader} />
+            <input type="radio" name="siren-grading" className="sr-only" checked={!rulesOnly} disabled={disabled} onChange={() => onChange({ ...value, mode: "judge" })} />
             <span aria-hidden className={dot(!rulesOnly)}>{!rulesOnly && <span className="size-2 rounded-full bg-gold" />}</span>
             <span className="min-w-0">
               <span className="block text-[14px] font-medium text-ink">A second AI</span>

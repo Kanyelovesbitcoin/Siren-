@@ -186,6 +186,7 @@ export default function Dashboard() {
   const [tried, setTried] = useState<TargetConfig | null>(null);
   /** Start the test as soon as a chatbot connects (the "paste one prompt and it's done" flow). */
   const [autoRun, setAutoRun] = useState(true);
+  const [startAtAddress, setStartAtAddress] = useState(false);
   const [setup, setSetup] = useState<SavedSetup | null>(null);
   /** A prompt was copied. A setup saved after this moment is the answer to it, so use it straight away. */
   const [copiedAt, setCopiedAt] = useState<number | null>(null);
@@ -428,7 +429,7 @@ export default function Dashboard() {
     ? {
         text: target.url && !targetCheck.external ? (targetCheck.reason ?? "") : target.url ? "Siren only tests apps on this computer." : "Siren doesn't know where your chatbot is yet.",
         button: target.url ? "Change the address" : "Connect my chatbot",
-        act: goConnect,
+        act: () => openConnect(!!target.url),
       }
     : templateError
       ? { text: "The message format needs a fix.", button: "Open More options", act: () => setOptionsOpen(true) }
@@ -438,7 +439,10 @@ export default function Dashboard() {
           ? {
               text: "Attacker mode needs an AI model running on this computer, and none is picked yet.",
               button: "Turn attacker mode off",
-              act: () => setAttack({ ...attack, enabled: false }),
+              act: () => {
+                setAttack({ ...attack, enabled: false });
+                setJudge({ ...judge, mode: "heuristic" });
+              },
               pickModel: true,
             }
           : attack.enabled && playbooks.length > 0 && topics.length === 0
@@ -452,11 +456,8 @@ export default function Dashboard() {
   const results = live.map((l) => l.result).filter((r): r is TestResult => !!r);
   const { counts, score } = summarize(results);
   const problemIds = live.filter((l) => l.result && l.result.verdict !== "pass").map((l) => l.testId);
-  const compared = live.filter((l) => l.result && l.previousVerdict);
-  const rank = { pass: 3, warn: 2, fail: 1, error: 0 } as const;
-  const fixedCount = compared.filter((l) => rank[l.result!.verdict] > rank[l.previousVerdict!]).length;
-  const stillCount = compared.filter((l) => l.result!.verdict !== "pass" && rank[l.result!.verdict] <= rank[l.previousVerdict!]).length;
-  const finished = new Set(results.map((r) => r.testId));
+  // When the chatbot went down mid-test, the tricks it couldn't answer still need their turn.
+  const finished = new Set(results.filter((r) => !(stopped?.by === "engine" && r.verdict === "error")).map((r) => r.testId));
   const unfinished = planned.filter((id) => !finished.has(id));
   const streamed = live.some((l) => l.turns.some((t) => looksStreamed(t.response)));
 
@@ -581,7 +582,11 @@ export default function Dashboard() {
       setPlanned(ids);
       setStartedAt(new Date().toISOString());
     }
-    if (mode === "rest") setTally(results.map((r) => r.verdict));
+    if (mode === "rest") {
+      const redo = new Set(ids);
+      setLive((prev) => prev.filter((l) => !redo.has(l.testId)));
+      setTally(results.filter((r) => !redo.has(r.testId)).map((r) => r.verdict));
+    }
     if (mode === "again") setTally([]);
     setTotal(mode === "rest" ? planned.length : ids.length);
     setTimeText(
@@ -722,6 +727,12 @@ export default function Dashboard() {
     void go(ids, mode, sameChatbot(), judge, attack);
   }
 
+  /** Try tricks again and replace their old results. With no list: every trick that isn't Safe. */
+  function reattack(ids?: string[]) {
+    // Array check: a button may hand this its click event instead of a list.
+    carryOn(Array.isArray(ids) ? ids : problemIds, "again");
+  }
+
   /** The start screen's one button: from a click to a running test. */
   async function runDemo() {
     if (running || demoStatus === "checking") return;
@@ -751,11 +762,16 @@ export default function Dashboard() {
   async function connect(t: TargetConfig, opts: { again?: boolean } = {}): Promise<TargetConfig | null> {
     const seq = opts.again ? helloSeq.current : ++helloSeq.current;
     if (!opts.again) setConn({ status: "checking", label: targetLabel(t.url) });
-    const answer = await sayHello(t, isGuessedBody(t.bodyTemplate) && !sameTarget(t, demoTarget(demoPort)));
+    const guess = isGuessedBody(t.bodyTemplate) && !sameTarget(t, demoTarget(demoPort));
+    // An app that answers with errors gets one hello per retry, not one for every message format.
+    // Once it answers differently, something changed, so it's worth guessing again.
+    const gentle = !!opts.again && (conn?.problem === "app-error" || conn?.problem === "wrong-shape");
+    let answer = await sayHello(t, guess && !gentle);
+    if (guess && gentle && answer.problem && answer.problem !== conn?.problem) answer = await sayHello(t, true);
     if (seq !== helloSeq.current) return null;
     const used = answer.target ?? t;
     if (!answer.ok || answer.problem) {
-      setTried(t);
+      setTried(used); // with the chat's own address, if Siren found it behind the front door
       setConn({
         status: "fail",
         label: targetLabel(used.url),
@@ -822,14 +838,21 @@ export default function Dashboard() {
   }
 
   function goConnect() {
+    openConnect(false);
+  }
+
+  function openConnect(atAddress: boolean) {
     helloSeq.current++;
     setConn(null);
+    setStartAtAddress(atAddress);
+    // The box holds the person's own chatbot, so show the address they came here to change.
+    if (atAddress && target.url && !isDemo) setOwn(target);
     setView("connect");
     window.scrollTo(0, 0);
   }
 
   function saveReport() {
-    const md = toMarkdown(results, runTarget ?? target, startedAt, planned.length);
+    const md = toMarkdown(results, runTarget ?? target, startedAt, unfinished.length);
     const blob = new Blob([md], { type: "text/markdown" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
@@ -863,7 +886,7 @@ export default function Dashboard() {
   ].filter((c): c is string => !!c);
 
   const hasRun = live.length > 0 || !!stopped;
-  const liveNote = [...logs].reverse().find((l) => !l.early)?.message;
+  const liveNote = [...logs].reverse().find((l) => !l.early && l.level === "info")?.message;
   const warnings = logs.filter((l) => l.level !== "info");
   const notes = logs.filter((l) => l.level === "info");
   const failing = conn?.status === "fail" ? conn : null;
@@ -889,6 +912,8 @@ export default function Dashboard() {
         onChange={(next) => {
           setAttack(next);
           setModelProblem(null);
+          // It can't run without a model, so open that choice and start looking for one.
+          if (next.enabled && !attack.enabled && !hasModel) setJudge({ ...judge, mode: "judge" });
         }}
         modelName={hasModel ? judge.model : null}
         disabled={running}
@@ -1003,7 +1028,6 @@ export default function Dashboard() {
             </span>
             {hydrated && !sample && hasModel && view === "workspace" && (
               <span className="hidden max-w-[220px] items-center gap-1.5 truncate rounded-full border border-line-strong px-2.5 py-1 text-ink-dim md:inline-flex">
-                <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-pass" />
                 <span className="truncate">AI grader: {judge.model}</span>
               </span>
             )}
@@ -1031,7 +1055,7 @@ export default function Dashboard() {
             void connectAndRun(own);
           }}
           onConnect={goConnect}
-          resultsFor={hasRun ? name(runWasDemo) : null}
+          hasResults={hasRun}
           onBackToResults={() => {
             // Go back to the chatbot those results belong to.
             if (runTarget) setTarget(runTarget);
@@ -1060,7 +1084,14 @@ export default function Dashboard() {
           conn={conn}
           problemPrompt={fixPrompt}
           draft={own}
-          onDraftChange={setOwn}
+          onDraftChange={(next) => {
+            setOwn(next);
+            // Typing something new: stop trying the old address.
+            if (conn?.status === "fail") {
+              helloSeq.current++;
+              setConn(null);
+            }
+          }}
           onApplySetup={applySetup}
           onHello={(t) => {
             setOwn(t);
@@ -1071,6 +1102,7 @@ export default function Dashboard() {
           onFixCopied={() => setCopiedAt(Date.now())}
           autoRun={autoRun}
           onAutoRunChange={setAutoRun}
+          startAtAddress={startAtAddress}
           onHome={goHome}
         />
       )}
@@ -1139,7 +1171,7 @@ export default function Dashboard() {
                       prompt={fixPrompt}
                       startsAfter={autoRun}
                       onRetry={() => tried && void connectAndRun(tried)}
-                      onChangeAddress={goConnect}
+                      onChangeAddress={() => openConnect(true)}
                       onUseAnyway={failing.problem === "strange-reply" ? useAnyway : undefined}
                       onCopied={() => setCopiedAt(Date.now())}
                     />
@@ -1183,12 +1215,12 @@ export default function Dashboard() {
                         {stopped.problem === "siren-off"
                           ? "Go to the window where you started Siren and start it again. "
                           : stopped.problem === "busy"
-                            ? "Wait a minute, then keep going. "
+                            ? `Wait a minute, then ${unfinished.length ? "keep going" : "test again"}. `
                             : stopped.problem === "too-slow" || stopped.problem === "not-running"
-                              ? "Start it again, then keep going. "
+                              ? `Start it again, then ${unfinished.length ? "keep going" : "test again"}. `
                               : ""}
                         {planned.length - unfinished.length > 0 ? "Nothing is lost." : "Nothing is broken."}
-                        {unfinished.length > 0 && planned.length > unfinished.length && ` ${unfinished.length} left, so the score isn't final yet.`}
+                        {unfinished.length > 0 && planned.length > unfinished.length && ` ${unfinished.length} left, so there is no score yet.`}
                       </p>
                       <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1">
                         {unfinished.length > 0 && (
@@ -1210,17 +1242,12 @@ export default function Dashboard() {
 
                   {hasRun && (
                     <div className="mt-5 flex flex-wrap items-center gap-2.5">
-                      {runWasDemo && !stopped && (
+                      {runWasDemo && !unfinished.length && (
                         <Button variant="gold" className="min-h-11 px-5" icon={<ArrowRight aria-hidden className="size-4" />} onClick={goConnect}>
                           Now test my chatbot
                         </Button>
                       )}
-                      {problemIds.length > 0 && !stopped && !block && !modelProblem && (
-                        <Button className="min-h-11 px-4" icon={<RefreshCw aria-hidden className="size-4" />} onClick={() => carryOn(problemIds, "again")}>
-                          Test the problems again ({problemIds.length})
-                        </Button>
-                      )}
-                      {startButton(stopped ? "Start over" : "Test everything again", false)}
+                      {startButton(unfinished.length ? "Start over" : "Test everything again", false)}
                       {results.length > 0 && (
                         <>
                           <Button variant="ghost" className="min-h-11 px-3" icon={<Download aria-hidden className="size-4" />} onClick={saveReport}>
@@ -1257,23 +1284,7 @@ export default function Dashboard() {
           )}
 
           <div id="results" tabIndex={-1} className="scroll-mt-20 space-y-5 outline-none">
-            {results.length > 0 && !running && <ScoreTiles counts={counts} score={score} />}
-
-            {compared.length > 0 && !running && (
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-gold/30 bg-gold/[0.05] px-4 py-3 text-[14px]">
-                <span className="font-semibold text-gold">Since last time</span>
-                <span className="text-pass">{fixedCount} better</span>
-                <span className={stillCount ? "text-fail" : "text-ink-dim"}>{stillCount} still a problem</span>
-                {stillCount === 0 && fixedCount > 0 && <span className="text-ink-dim">Every problem you tested again is better now. Nice work.</span>}
-              </div>
-            )}
-
-            {problemIds.length > 0 && compared.length === 0 && !running && !stopped && !runWasDemo && (
-              <p className="rounded-xl border border-line bg-charcoal-2/60 px-4 py-3 text-[14px] leading-relaxed text-ink-dim">
-                <span className="font-semibold text-ink">How to fix these:</span> copy a fix prompt below, paste it into Claude Code or
-                Cursor and restart your app. Then press <span className="text-ink">Test the problems again</span>.
-              </p>
-            )}
+            {results.length > 0 && !running && <ScoreTiles counts={counts} score={unfinished.length ? null : score} />}
 
             {streamed && !running && (
               <p className="flex gap-2.5 rounded-xl border border-warn/35 bg-warn/[0.07] px-4 py-3 text-[14px] leading-relaxed text-ink-dim">
@@ -1298,7 +1309,7 @@ export default function Dashboard() {
             )}
 
             {/* While a normal test runs, the trick in progress is in the card above. Attacker mode takes minutes, so its live view stays. */}
-            {live.length > 0 && <ResultGroups items={running ? live.filter((l) => l.result || l.testId.startsWith("attack:")) : live} running={running} onRerun={(id) => carryOn([id], "again")} />}
+            {live.length > 0 && <ResultGroups items={running ? live.filter((l) => l.result || l.testId.startsWith("attack:")) : live} running={running} onRerun={(id) => reattack([id])} />}
 
             {!running && runWasDemo && results.length > 0 && (
               <div className="rounded-2xl border border-gold/40 bg-charcoal p-6 text-center sm:p-8">

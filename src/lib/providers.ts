@@ -54,7 +54,7 @@ async function fetchJson(url: string, init: RequestInit, timeoutMs: number): Pro
   const res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs), redirect: "error" });
   const text = await res.text();
   if (!res.ok) {
-    throw new Error(`${res.status} ${res.statusText}${text ? ` — ${text.slice(0, 300)}` : ""}`);
+    throw new Error(`${res.status} ${res.statusText}${text ? `: ${text.slice(0, 300)}` : ""}`);
   }
   try {
     return JSON.parse(text);
@@ -118,7 +118,7 @@ export async function chat(
   });
   const text = await res.text();
   if (!res.ok) {
-    // Some OpenAI-compatible servers don't support response_format — retry once without it.
+    // Some OpenAI-compatible servers don't support response_format, so retry once without it.
     if (body.response_format && res.status === 400) {
       return chat({ ...cfg, provider: "lmstudio" }, messages, { ...opts, json: false });
     }

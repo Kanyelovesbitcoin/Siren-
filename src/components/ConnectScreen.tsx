@@ -57,8 +57,8 @@ function Step({ n, title, state, children }: { n: number; title: string; state: 
   );
 }
 
-/** "Waiting for 1 minute 20 seconds" */
-function useWaited(since: number | null): string {
+/** "1 min 20 s", and whether that is long enough to offer some help. */
+function useWaited(since: number | null): { text: string; long: boolean } {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (since === null) return;
@@ -66,10 +66,10 @@ function useWaited(since: number | null): string {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [since]);
-  if (since === null) return "";
+  if (since === null) return { text: "", long: false };
   const s = Math.max(0, Math.round((now - since) / 1000));
   const m = Math.floor(s / 60);
-  return m ? `${m} min ${s % 60} s` : `${s} s`;
+  return { text: m ? `${m} min ${s % 60} s` : `${s} s`, long: s >= 120 };
 }
 
 /**
@@ -94,6 +94,7 @@ export default function ConnectScreen({
   onFixCopied,
   autoRun,
   onAutoRunChange,
+  startAtAddress,
   onHome,
 }: {
   /** Where the prompt asks Claude Code or Cursor to save the setup. */
@@ -118,12 +119,14 @@ export default function ConnectScreen({
   onFixCopied: () => void;
   autoRun: boolean;
   onAutoRunChange: (next: boolean) => void;
+  /** Came here to change the address: open that box and put the cursor in it. */
+  startAtAddress: boolean;
   onHome: () => void;
 }) {
   const prompt = useMemo(() => buildSetupPrompt(configPath), [configPath]);
   const [pasted, setPasted] = useState("");
   const [pasteError, setPasteError] = useState<string | null>(null);
-  const [addressOpen, setAddressOpen] = useState(false);
+  const [addressOpen, setAddressOpen] = useState(startAtAddress);
   const [addressError, setAddressError] = useState<string | null>(null);
   const addressRef = useRef<HTMLInputElement | null>(null);
   const statusRef = useRef<HTMLDivElement | null>(null);
@@ -143,12 +146,17 @@ export default function ConnectScreen({
 
   function changeAddress() {
     setAddressOpen(true);
-    requestAnimationFrame(() => {
+    // Just after the box has opened, and after the page has moved focus to its heading.
+    setTimeout(() => {
       addressRef.current?.scrollIntoView({ block: "center" });
-      addressRef.current?.focus();
+      addressRef.current?.focus({ preventScroll: true });
       addressRef.current?.select();
-    });
+    }, 50);
   }
+
+  useEffect(() => {
+    if (startAtAddress) changeAddress();
+  }, [startAtAddress]);
 
   function applyPasted() {
     const parsed = parseTargetConfig(pasted);
@@ -229,9 +237,15 @@ export default function ConnectScreen({
                 <li className="flex items-start gap-2 text-[14px] text-ink">
                   <span aria-hidden className="siren-pulse mt-1.5 size-2 shrink-0 rounded-full bg-gold" />
                   <span>
-                    Waiting for Claude Code or Cursor to finish <span aria-hidden className="text-ink-dim">({waited})</span>
+                    Waiting for Claude Code or Cursor to finish <span aria-hidden className="text-ink-dim">({waited.text})</span>
                   </span>
                 </li>
+                {waited.long && (
+                  <li className="pl-4 text-[14px] leading-relaxed text-ink-dim">
+                    Has it finished already? Copy the block of text it gave you and paste it under{" "}
+                    <span className="text-ink">Claude Code or Cursor gave me text to paste</span>
+                  </li>
+                )}
               </ul>
             )}
             {checking && (
@@ -247,6 +261,7 @@ export default function ConnectScreen({
                 </li>
               </ul>
             )}
+            {failed && <p>Something is in the way. Here is what happened and what to do:</p>}
             {conn?.status === "ok" && doneLine("Your chatbot said hello back")}
           </div>
           {foundError && !conn && (
