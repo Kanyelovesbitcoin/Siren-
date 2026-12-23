@@ -49,6 +49,14 @@ function demoTarget(port: number = DEMO_PORT): TargetConfig {
   };
 }
 
+/** The launcher puts the practice chatbot on a free port. Ask the server where it is. */
+async function practicePort(): Promise<number | null> {
+  return fetch("/api/config", { cache: "no-store" })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data: { demoPort?: number } | null) => data?.demoPort ?? null)
+    .catch(() => null);
+}
+
 /** `npm run try` opens the dashboard at /?demo=1 (plus &demoPort=N for a custom port). */
 function demoPortFromUrl(): number | null {
   const params = new URLSearchParams(window.location.search);
@@ -335,6 +343,11 @@ export default function Dashboard() {
     setSample(null);
     window.scrollTo(0, 0);
   }
+
+  useEffect(() => {
+    if (!hydrated || sample) return; // the sample report makes no requests
+    practicePort().then((port) => port && setDemoPort(port));
+  }, [hydrated, sample]);
 
   const refreshPlaybooks = useCallback(async () => {
     try {
@@ -736,8 +749,10 @@ export default function Dashboard() {
   /** The start screen's one button: from a click to a running test. */
   async function runDemo() {
     if (running || demoStatus === "checking") return;
-    const demo = demoTarget(demoPort);
     setDemoStatus("checking");
+    const port = (await practicePort()) ?? demoPort;
+    setDemoPort(port);
+    const demo = demoTarget(port);
     const answer = await sayHello(demo, false);
     if (!answer.ok) {
       setDemoStatus("missing");

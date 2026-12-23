@@ -1,12 +1,11 @@
 "use client";
 
 import { ArrowRight, Bot, Lock, Megaphone, Play, TriangleAlert } from "lucide-react";
-import { Button, CopyButton, cx } from "./ui";
+import { Button, cx } from "./ui";
 
 /** Where the one-click practice run is up to. "missing" = we looked and the practice chatbot isn't running. */
 export type DemoStatus = "idle" | "checking" | "missing";
 
-const DEMO_COMMAND = "npm run try";
 const quiet = "min-h-11 text-[14px] text-gold underline underline-offset-4";
 
 /** What to do when the practice chatbot isn't running. Also shown on the dashboard. */
@@ -15,17 +14,12 @@ export function PracticeBotAsleep({ className }: { className?: string }) {
     <div role="alert" className={cx("rounded-2xl border border-warn/40 bg-warn/[0.07] p-5 text-[14px] leading-relaxed text-ink-dim", className)}>
       <p className="flex items-start gap-2.5 text-base font-semibold text-ink">
         <TriangleAlert aria-hidden className="mt-0.5 size-5 shrink-0 text-warn" />
-        The practice chatbot isn&apos;t running yet
+        The practice chatbot isn&apos;t answering
       </p>
       <p className="mt-2">
-        Go to the window where you started Siren. Hold <span className="font-mono text-ink">Ctrl</span> and press{" "}
-        <span className="font-mono text-ink">C</span> to stop it. Then paste this and press Enter. It starts Siren and the practice
-        chatbot together.
+        Close the window with text where Siren is running. Then start Siren again the same way you did before. The practice chatbot
+        starts with it.
       </p>
-      <div className="mt-3 flex flex-wrap items-center gap-2.5">
-        <code className="rounded-lg border border-line bg-obsidian px-3.5 py-2.5 font-mono text-[14px] text-ink">{DEMO_COMMAND}</code>
-        <CopyButton text={DEMO_COMMAND} label="Copy" variant="gold" className="min-h-11 px-5" />
-      </div>
     </div>
   );
 }

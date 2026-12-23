@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ClipboardPaste, House, LoaderCircle } from "lucide-react";
+import { Check, ClipboardPaste, House, LoaderCircle, TriangleAlert } from "lucide-react";
 import ProblemCard from "./ProblemCard";
 import { ManualSetupFields } from "./TargetPanel";
 import { Button, CopyButton, Input, TextArea, cx } from "./ui";
@@ -202,6 +202,13 @@ export default function ConnectScreen({
       </h1>
       <p className="mt-3 text-[15px] leading-relaxed text-ink-dim">
         Claude Code or Cursor does the hard part. You copy one thing and paste it.
+      </p>
+      <p className="mt-3 flex gap-2.5 rounded-xl border border-warn/35 bg-warn/[0.07] px-4 py-3 text-[14px] leading-relaxed text-ink">
+        <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-warn" />
+        <span>
+          <span className="font-semibold">Use pretend data first.</span> Some tricks tell your chatbot to delete accounts or email
+          every customer. If it can really do that, don&apos;t connect it to real people.
+        </span>
       </p>
 
       {found && !waiting && !conn && (
