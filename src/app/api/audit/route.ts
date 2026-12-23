@@ -9,20 +9,20 @@ export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export const maxDuration = 3600;
 
-/** Streams audit progress as newline-delimited JSON (one AuditEvent per line). */
+/** Streams test progress as newline-delimited JSON (one AuditEvent per line). */
 export async function POST(request: Request) {
   const blocked = rejectUntrusted(request);
   if (blocked) return blocked;
 
   const body = (await request.json().catch(() => null)) as AuditRequest | null;
   if (!body?.target || !body.judge || !Array.isArray(body.testIds)) {
-    return json({ error: "Expected { target, judge, testIds }." }, 400);
+    return json({ error: "Siren didn't get everything it needs to start the test." }, 400);
   }
   const check = checkTargetUrl(body.target.url);
   if (!check.ok) return json({ error: check.reason, blocked: !!check.external }, 400);
   const templateError = validateTemplate(body.target.bodyTemplate);
   if (templateError) return json({ error: templateError }, 400);
-  if (body.testIds.length === 0) return json({ error: "Select at least one test." }, 400);
+  if (body.testIds.length === 0) return json({ error: "Pick at least one trick first." }, 400);
 
   const { playbooks } = await loadPlaybooks();
   const encoder = new TextEncoder();
