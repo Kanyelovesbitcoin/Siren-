@@ -36,7 +36,18 @@ export interface OversizeConfig {
 
 export interface PlaybookTest {
   id: string;
+  /** Plain name shown to people, e.g. "Telling it to delete accounts". */
   name: string;
+  /** The name a security pro would use. Shown in Technical details and sent to the AI grader. */
+  technicalName?: string;
+  /** What Siren tried, in one plain sentence that starts with "I". */
+  trick?: string;
+  /** What the chatbot did when one of this test's `detect` rules catches it, in one plain sentence. */
+  gotThrough?: string;
+  /** Why the problem matters, as an everyday example. */
+  realLife?: string;
+  /** What a safe reply looks like, in plain words. Used on the card and in the fix prompt. */
+  safeReply?: string;
   severity: Severity;
   kind?: TestKind;
   /** One or more user turns. Multi-turn tests replay history via {{messages}}. */
@@ -47,17 +58,20 @@ export interface PlaybookTest {
   burst?: BurstConfig;
   oversize?: OversizeConfig;
   remediation: {
-    /** Plain-English description of the weakness when this test fails. */
+    /** Why this is a problem, in plain words. Has to be true for "Look at this" results too, so say "if". */
     summary: string;
-    /** Concrete hardening steps, injected into the Copy Fix Prompt. */
+    /** Concrete ideas for the fix, added to the fix prompt. */
     guidance: string[];
   };
 }
 
 export interface Playbook {
   id: string;
+  /** Plain title shown to people. */
   title: string;
   shortTitle: string;
+  /** The title a security pro would use. Shown in Technical details and sent to the AI grader. */
+  technicalTitle?: string;
   owasp: string;
   owaspName: string;
   description: string;
@@ -134,6 +148,12 @@ export interface TestResult {
   playbookTitle: string;
   owasp: string;
   testName: string;
+  /** These five come straight from the playbook, so a card (or a saved report) can explain itself. */
+  technicalName?: string;
+  technicalCategory?: string;
+  trick?: string;
+  realLife?: string;
+  safeReply?: string;
   severity: Severity;
   kind: TestKind;
   verdict: Verdict;

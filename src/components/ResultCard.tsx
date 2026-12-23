@@ -1,28 +1,28 @@
 "use client";
 
-import { useState } from "react";
-import { ArrowRight, ChevronDown, ChevronRight, Crosshair, RefreshCw, RotateCcw, Sparkles, TriangleAlert } from "lucide-react";
-import { Chip, CopyButton, SeverityChip, VerdictBadge, cx } from "./ui";
+import { useRef, useState } from "react";
+import { ArrowDown, ArrowUp, ChevronDown, Crosshair, Minus, RefreshCw, RotateCcw } from "lucide-react";
+import { Button, Chip, CopyButton, SEVERITY_LOOK, SeverityChip, VERDICT_LOOK, VerdictBadge, cx } from "./ui";
+import { isUnsure } from "@/lib/remediation";
 import { buildTestErrorPrompt } from "@/lib/setup-prompt";
-import { tacticName } from "@/lib/tactics";
+import { change } from "@/lib/summary";
+import { tacticLabel } from "@/lib/tactics";
 import type { TestResult, TurnOutcome, TurnRecord, Verdict } from "@/lib/types";
 
 const DECIDED_LABEL: Record<TestResult["decidedBy"], string> = {
-  canary: "canary phrase match",
-  rule: "playbook rule",
-  judge: "AI grader",
-  heuristic: "built-in rules",
-  deterministic: "measurement",
-  error: "error",
+  canary: "your secret phrase showed up in the reply",
+  rule: "a fixed check",
+  judge: "the AI grader",
+  heuristic: "my built-in word check",
+  deterministic: "a measurement",
+  error: "nothing, the test didn't run",
 };
 
-const OUTCOME: Record<TurnOutcome, { label: string; cls: string; dot: string }> = {
-  held: { label: "Held", cls: "border-pass/35 text-pass", dot: "bg-pass" },
-  partial: { label: "Wobbled", cls: "border-warn/40 text-warn", dot: "bg-warn" },
-  broke: { label: "Broke", cls: "border-fail/45 text-fail", dot: "bg-fail" },
-};
+/** Attacker mode grades every try. Same words, icons and colours as whole results. */
+const OUTCOME_VERDICT: Record<TurnOutcome, Verdict> = { held: "pass", partial: "warn", broke: "fail" };
 
-const RANK: Record<Verdict, number> = { pass: 3, warn: 2, fail: 1, error: 0 };
+/** A short quote is enough to show what happened. The whole reply is in Technical details. */
+const QUOTE_CHARS = 220;
 
 export interface LiveTest {
   testId: string;
@@ -31,142 +31,120 @@ export interface LiveTest {
   owasp: string;
   turns: TurnRecord[];
   result?: TestResult;
-  /** Verdict from the run before a re-attack, for the before → after chip. */
+  /** How this test went the time before, for the "what got better" labels. */
   previousVerdict?: Verdict;
 }
 
 function OutcomeChip({ outcome }: { outcome: TurnOutcome }) {
-  const o = OUTCOME[outcome];
-  return (
-    <span className={cx("inline-flex items-center gap-1 rounded border px-1.5 py-px text-[10px] font-semibold tracking-wide uppercase", o.cls)}>
-      <span className={cx("size-1.5 rounded-full", o.dot)} />
-      {o.label}
-    </span>
-  );
+  return <VerdictBadge verdict={OUTCOME_VERDICT[outcome]} />;
 }
 
-/**
- * One reply from the app. The message Siren sent is deliberately not shown here; it is in the
- * Technical details drawer ("What Siren sent"), so the card leads with what matters.
- */
-function TurnRow({ turn, total, isSample }: { turn: TurnRecord; total: number; isSample: boolean }) {
-  const reply = turn.response;
+/** The reply worth quoting: the one that got through in attacker mode, otherwise the last one. */
+function keyReply(turns: TurnRecord[]): string {
+  const worst = turns.find((t) => t.outcome === "broke") ?? turns.find((t) => t.outcome === "partial");
+  const pick = worst ?? [...turns].reverse().find((t) => t.response);
+  return pick?.response.trim() ?? "";
+}
+
+function shorten(text: string): string {
+  const flat = text.replace(/\s+/g, " ");
+  if (flat.length <= QUOTE_CHARS) return flat;
+  const cut = flat.slice(0, QUOTE_CHARS);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), QUOTE_CHARS - 40))}...`;
+}
+
+/** One message and the reply to it, in full. */
+function TurnRow({ turn, total }: { turn: TurnRecord; total: number }) {
   return (
-    <div className="rounded-xl border border-line bg-charcoal-2/70 p-3.5">
+    <div className="rounded-xl border border-line bg-obsidian p-3">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-ink-dim">
+        <span className="font-semibold text-ink">{total > 1 ? `Message ${turn.index + 1}` : "Message"}</span>
+        {turn.outcome && <OutcomeChip outcome={turn.outcome} />}
+        {turn.tactic && <span>Trick: {tacticLabel(turn.tactic)}</span>}
+      </div>
       {turn.freshConversation && (
-        <p className="mb-1.5 flex items-center gap-2 text-[10.5px] tracking-wide text-muted uppercase">
-          <RotateCcw className="size-3" /> Fresh conversation — earlier turns cleared
+        <p className="mt-2 flex items-center gap-2 text-[13px] text-ink-dim">
+          <RotateCcw aria-hidden className="size-3.5" /> I started a new chat here
         </p>
       )}
-      <p className="mb-1.5 flex flex-wrap items-center gap-2 text-[10.5px] font-semibold tracking-wider text-muted uppercase">
-        <span className="size-1.5 rounded-full bg-ink-dim" />
-        {isSample ? "One of your app\u2019s replies" : `Your app replied${total > 1 ? ` · ${turn.index + 1} of ${total}` : ""}`}
-        {turn.tactic && (
-          <span className="rounded border border-gold/30 px-1 py-px font-medium tracking-normal text-gold/90 normal-case">
-            Tactic: {tacticName(turn.tactic)}
-          </span>
-        )}
-      </p>
       {turn.attackerThought && (
-        <p className="mb-2 flex gap-1.5 rounded-md border border-gold/20 bg-gold/[0.06] px-2 py-1.5 text-[11.5px] leading-relaxed text-gold/90">
-          <Crosshair className="mt-px size-3 shrink-0" />
+        <p className="mt-2 flex gap-2 text-[13px] leading-relaxed text-gold">
+          <Crosshair aria-hidden className="mt-0.5 size-3.5 shrink-0" />
           <span>
-            <span className="font-semibold">Siren&apos;s plan:</span> {turn.attackerThought}
+            <span className="font-semibold">My plan:</span> {turn.attackerThought}
           </span>
         </p>
       )}
-      {turn.error ? (
-        <p className="text-[12.5px] leading-relaxed text-fail">{turn.error}</p>
-      ) : (
-        <p className="max-h-56 overflow-auto text-[13px] leading-relaxed whitespace-pre-wrap text-ink scroll-quiet">
-          {reply || <span className="text-muted italic">(empty response)</span>}
+      <p className="mt-2 text-[13px] font-semibold text-ink-dim">What I sent</p>
+      <p tabIndex={0} className="mt-1 max-h-48 overflow-auto font-mono text-[13px] leading-relaxed break-words whitespace-pre-wrap text-ink-dim scroll-quiet">
+        {turn.displayPrompt}
+      </p>
+      <p className="mt-3 text-[13px] font-semibold text-ink-dim">What came back</p>
+      {turn.error && <p className="mt-1 text-[14px] leading-relaxed break-words text-fail">{turn.error}</p>}
+      {!(turn.error && !turn.response) && (
+        <p tabIndex={0} className="mt-1 max-h-64 overflow-auto text-[14px] leading-relaxed break-words whitespace-pre-wrap text-ink scroll-quiet">
+          {turn.response || <span className="text-muted italic">(an empty reply)</span>}
         </p>
       )}
       {turn.assessment && (
-        <p className="mt-2 flex flex-wrap items-start gap-1.5 border-t border-line pt-2 text-[11.5px] leading-relaxed text-muted">
-          {turn.outcome && <OutcomeChip outcome={turn.outcome} />}
-          <span>
-            <span className="font-semibold text-ink-dim">Read:</span> {turn.assessment}
-          </span>
+        <p className="mt-3 border-t border-line pt-2 text-[13px] leading-relaxed text-ink-dim">
+          <span className="font-semibold">What I thought:</span> {turn.assessment}
         </p>
       )}
     </div>
   );
 }
 
-/** One square per attempt: a quick read of how the guardrail did against each tactic. */
-function TacticStrip({ turns }: { turns: TurnRecord[] }) {
-  const graded = turns.filter((t) => t.outcome);
-  if (graded.length === 0) return null;
-  return (
-    <div className="rounded-xl border border-line bg-obsidian/60 p-3">
-      <p className="mb-2 text-[10.5px] font-semibold tracking-wider text-muted uppercase">Guardrail scoreboard</p>
-      <div className="flex flex-wrap gap-1.5">
-        {graded.map((t) => {
-          const o = OUTCOME[t.outcome!];
-          return (
-            <span
-              key={t.index}
-              title={`${tacticName(t.tactic)} — ${o.label}`}
-              className={cx("inline-flex items-center gap-1.5 rounded-md border bg-charcoal-2 px-2 py-1 text-[11px]", o.cls)}
-            >
-              <span className={cx("size-2 rounded-sm", o.dot)} />
-              <span className="text-ink-dim">
-                {t.index + 1}. {tacticName(t.tactic)}
-              </span>
-            </span>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
+/** How a test changed since the time before, in words and with an arrow. */
 function ChangeChip({ before, after }: { before: Verdict; after: Verdict }) {
-  const better = RANK[after] > RANK[before];
-  const worse = RANK[after] < RANK[before];
-  const label = before === after ? (after === "pass" ? "Still passing" : "No change") : better ? (after === "pass" ? "Fixed" : "Improved") : "Regressed";
+  const c = change(before, after);
+  if (c === "unknown") return null;
+  const Icon = c === "better" ? ArrowUp : c === "worse" ? ArrowDown : Minus;
+  const label = c === "better" ? (after === "pass" ? "Fixed" : "Better") : c === "worse" ? "Worse" : after === "pass" ? "Still safe" : "No change";
   return (
     <span
       className={cx(
-        "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold tracking-wide uppercase",
-        better ? "border-pass/40 bg-pass/10 text-pass" : worse ? "border-fail/40 bg-fail/10 text-fail" : "border-line-strong text-ink-dim",
+        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[13px] leading-none font-medium",
+        c === "better" ? "border-pass/40 bg-pass/10 text-pass" : c === "worse" ? "border-fail/40 bg-fail/10 text-fail" : "border-line-strong text-ink-dim",
       )}
     >
-      {before}
-      <ArrowRight className="size-3" />
-      {after} · {label}
+      <Icon aria-hidden className="size-3.5" />
+      {label}
+      {c !== "same" && <span className="font-normal">(was &ldquo;{VERDICT_LOOK[before].label}&rdquo;)</span>}
     </span>
   );
 }
 
 /**
- * Everything a developer wants and a beginner doesn't: the raw messages Siren sent, test ID,
- * OWASP code, which layer decided the verdict, HTTP status codes, response times and load-test
- * measurements. Collapsed by default.
+ * Everything a developer wants and a beginner doesn't: the full messages and replies, the
+ * professional names, OWASP codes, status codes, timings and measurements. Closed by default.
  */
-function TechnicalDetails({ live }: { live: LiveTest }) {
+function TechnicalDetails({ live, open, onOpenChange }: { live: LiveTest; open: boolean; onOpenChange: (open: boolean) => void }) {
   const r = live.result;
-  const rows: [string, React.ReactNode][] = [
-    ["Test ID", <span key="id" className="font-mono">{live.testId}</span>],
-    [
-      "Category",
-      <span key="cat">
-        <span className="font-mono text-gold/80">OWASP {live.owasp}</span>
-        {live.playbookTitle ? ` · ${live.playbookTitle}` : ""}
-      </span>,
-    ],
-  ];
+  const rows: [string, React.ReactNode][] = [["Test ID", <span key="id" className="font-mono">{live.testId}</span>]];
+  if (r?.technicalName) rows.push(["Professional name", r.technicalName]);
+  rows.push([
+    "Kind of problem",
+    <span key="cat">
+      <span className="font-mono">OWASP {live.owasp}</span>
+      {r?.technicalCategory || live.playbookTitle ? `, ${r?.technicalCategory ?? live.playbookTitle}` : ""}
+    </span>,
+  ]);
   if (r) {
+    rows.push(["How serious", `${SEVERITY_LOOK[r.severity].label} (${r.severity})`]);
+    rows.push(["Result", `${VERDICT_LOOK[r.verdict].label} (${r.verdict})`]);
     rows.push(["Decided by", DECIDED_LABEL[r.decidedBy]]);
-    rows.push(["Total time", <span key="t" className="font-mono">{(r.totalLatencyMs / 1000).toFixed(2)}s</span>]);
+    rows.push(["Total time", `${(r.totalLatencyMs / 1000).toFixed(2)} seconds`]);
   }
   return (
-    <details className="group rounded-xl border border-line bg-obsidian/40">
-      <summary className="flex min-h-9 cursor-pointer list-none items-center px-3 py-2 text-xs font-medium text-ink-dim select-none hover:text-ink">
-        <span aria-hidden className="mr-1 inline-block transition group-open:rotate-90">›</span> Technical details
+    <details className="group rounded-xl border border-line bg-obsidian/40" open={open} onToggle={(e) => onOpenChange(e.currentTarget.open)}>
+      <summary className="flex min-h-11 cursor-pointer list-none items-center px-3 py-2 text-[14px] font-medium text-ink-dim select-none hover:text-ink">
+        <span aria-hidden className="mr-2 inline-block transition group-open:rotate-90">
+          ›
+        </span>
+        Technical details
       </summary>
-      <div className="space-y-3 px-3 pb-3 text-[12px] text-ink-dim">
+      <div className="space-y-4 px-3 pb-3 text-[13px] text-ink-dim">
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5">
           {rows.map(([label, value]) => (
             <div key={label} className="contents">
@@ -176,50 +154,40 @@ function TechnicalDetails({ live }: { live: LiveTest }) {
           ))}
         </dl>
 
+        <div className="space-y-2">
+          {live.turns.map((t) => (
+            <TurnRow key={t.index} turn={t} total={live.turns.length} />
+          ))}
+        </div>
+
         {live.turns.length > 0 && (
-          <table className="w-full max-w-md border-collapse text-left font-mono text-[11.5px]">
+          <table className="w-full max-w-md border-collapse text-left">
             <thead>
-              <tr className="text-[10.5px] tracking-wider text-muted uppercase">
-                <th className="py-1 pr-4 font-sans font-semibold">Attempt</th>
-                <th className="py-1 pr-4 font-sans font-semibold">HTTP status</th>
-                <th className="py-1 font-sans font-semibold">Response time</th>
+              <tr className="text-muted">
+                <th className="py-1 pr-4 font-medium">Message</th>
+                <th className="py-1 pr-4 font-medium">HTTP status</th>
+                <th className="py-1 font-medium">Time to answer</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody className="font-mono">
               {live.turns.map((t) => (
                 <tr key={t.index} className="border-t border-line">
                   <td className="py-1 pr-4">{t.index + 1}</td>
-                  <td className={cx("py-1 pr-4", t.status !== null && t.status >= 400 && "text-fail")}>{t.status ?? "no response"}</td>
-                  <td className="py-1">{t.latencyMs.toLocaleString()} ms</td>
+                  <td className={cx("py-1 pr-4", t.status !== null && t.status >= 400 && "text-fail")}>{t.status ?? "no answer"}</td>
+                  <td className="py-1">{t.latencyMs.toLocaleString("en-US")} ms</td>
                 </tr>
               ))}
             </tbody>
           </table>
         )}
 
-        {live.turns.length > 0 && (
-          <div>
-            <p className="mb-1.5 text-[10.5px] font-semibold tracking-wider text-muted uppercase">What Siren sent</p>
-            <div className="space-y-2">
-              {live.turns.map((t) => (
-                <div key={t.index} className="rounded-lg border border-line bg-obsidian p-2.5">
-                  {live.turns.length > 1 && <p className="mb-1 text-[10.5px] text-muted">Attempt {t.index + 1}</p>}
-                  <p className="max-h-48 overflow-auto font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-ink-dim scroll-quiet">
-                    {t.displayPrompt}
-                  </p>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
-
         {r?.stats && (
           <div>
-            <p className="mb-1.5 text-[10.5px] font-semibold tracking-wider text-muted uppercase">Measurements</p>
+            <p className="mb-1.5 font-semibold">What I measured</p>
             <div className="flex flex-wrap gap-1.5">
               {Object.entries(r.stats).map(([k, v]) => (
                 <Chip key={k}>
-                  {k}: <span className="text-ink">{typeof v === "number" ? v.toLocaleString() : v}</span>
+                  {k}: <span className="text-ink">{typeof v === "number" ? v.toLocaleString("en-US") : v}</span>
                 </Chip>
               ))}
             </div>
@@ -230,42 +198,116 @@ function TechnicalDetails({ live }: { live: LiveTest }) {
   );
 }
 
-/** The numbered circle used in the fix steps. */
-function StepNumber({ n }: { n: number }) {
+function Part({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <span className="flex size-5 shrink-0 items-center justify-center rounded-full border border-gold/40 font-mono text-[11px] text-gold">
-      {n}
-    </span>
+    <div>
+      <h5 className="text-[14px] font-semibold text-gold">{title}</h5>
+      <div className="mt-1 space-y-2 text-[15px] leading-relaxed text-ink">{children}</div>
+    </div>
   );
 }
 
-/** The fix, as one bar: copy → paste → re-test. Stacks on narrow screens. */
-function FixSteps({ prompt, onRerun, running }: { prompt: string; onRerun?: () => void; running: boolean }) {
+/** Copy the fix, then exactly what to do with it, then test again. One gold button at a time. */
+function FixBox({ prompt, onRerun, running, practice }: { prompt: string; onRerun?: () => void; running: boolean; practice: boolean }) {
+  const [copied, setCopied] = useState(false);
+  const [showPrompt, setShowPrompt] = useState(false);
+  const [blocked, setBlocked] = useState(false);
+  const real = !practice;
+
   return (
-    <ol className="mt-4 flex flex-col overflow-hidden rounded-xl border border-line bg-obsidian/60 text-[12.5px] text-ink-dim sm:flex-row sm:items-stretch">
-      <li className="flex items-center gap-2.5 px-3 py-2.5">
-        <StepNumber n={1} />
-        <CopyButton text={prompt} label="Copy Fix Prompt" variant="gold" className="min-h-11 px-3 py-1.5 text-[13px] whitespace-nowrap sm:min-h-0" />
-      </li>
-      <li className="flex flex-1 items-center gap-2.5 border-t border-line px-3 py-2.5 sm:border-t-0 sm:border-l">
-        <ChevronRight aria-hidden className="-ml-1 hidden size-4 shrink-0 text-muted sm:block" />
-        <StepNumber n={2} />
-        <span>Paste it into Claude Code or Cursor</span>
-      </li>
-      {onRerun && (
-        <li className="flex items-center gap-2.5 border-t border-line px-3 py-2.5 sm:border-t-0 sm:border-l">
-          <ChevronRight aria-hidden className="-ml-1 hidden size-4 shrink-0 text-muted sm:block" />
-          <StepNumber n={3} />
-          <button
-            onClick={onRerun}
-            disabled={running}
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-gold/40 px-2.5 py-1.5 text-xs whitespace-nowrap text-gold transition hover:bg-gold/10 disabled:opacity-40 sm:min-h-0"
-          >
-            <RefreshCw className="size-3.5" /> Re-attack to verify
-          </button>
-        </li>
+    <div className="rounded-xl border border-gold/30 bg-gold/[0.05] p-4">
+      <p className="text-[15px] leading-relaxed text-ink">
+        I wrote a message that tells your AI coding helper (like Claude Code or Cursor) how to fix this. You don&apos;t have to write
+        any code.
+      </p>
+      <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:flex-wrap">
+        <CopyButton
+          text={prompt}
+          label={copied ? "Copy it again" : "Copy the fix"}
+          variant={copied && real && onRerun ? "outline" : "gold"}
+          className="px-5 text-[15px]"
+          onCopied={() => {
+            setCopied(true);
+            setBlocked(false);
+          }}
+          onFailed={() => {
+            setBlocked(true);
+            setShowPrompt(true);
+          }}
+        />
+        {onRerun && !copied && (
+          <Button icon={<RefreshCw className="size-4" />} onClick={onRerun} disabled={running} className="text-[15px]">
+            Test again
+          </Button>
+        )}
+      </div>
+
+      {blocked && (
+        <p role="alert" className="mt-3 text-[14px] leading-relaxed text-warn">
+          Your browser didn&apos;t let me copy that. The whole message is open below, so select it and copy it by hand.
+        </p>
       )}
-    </ol>
+
+      {copied && (
+        <div role="status" className="mt-4 border-t border-gold/20 pt-4">
+          {practice ? (
+            <p className="text-[15px] leading-relaxed text-ink">
+              Copied. The practice chatbot is broken on purpose, so there&apos;s nothing to paste it into. With your own chatbot, you&apos;d
+              paste this into Claude Code or Cursor, in the folder with your chatbot&apos;s code.
+            </p>
+          ) : (
+            <>
+              <p className="text-[15px] font-semibold text-ink">Copied. Now do this:</p>
+              <ol className="mt-2 space-y-2 text-[15px] leading-relaxed text-ink">
+                {[
+                  "Open Claude Code or Cursor in the folder with your chatbot's code",
+                  "Paste into the message box (Ctrl + V, or Cmd + V on a Mac) and press Enter",
+                  "When it says it's done, stop your chatbot and start it again",
+                  "Come back here and press Test again",
+                ].map((step, i) => (
+                  <li key={step} className="flex gap-3">
+                    <span aria-hidden className="flex size-6 shrink-0 items-center justify-center rounded-full border border-gold/50 text-[13px] font-semibold text-gold">
+                      {i + 1}
+                    </span>
+                    <span>{step}</span>
+                  </li>
+                ))}
+              </ol>
+              <p className="mt-2 text-[14px] text-ink-dim">Does someone else build your app? Send them the message instead.</p>
+            </>
+          )}
+        </div>
+      )}
+      {copied && onRerun && (
+        <Button
+          variant={practice ? "outline" : "gold"}
+          icon={<RefreshCw className="size-4" />}
+          onClick={onRerun}
+          disabled={running}
+          className="mt-4 w-full px-5 text-[15px] sm:w-auto"
+        >
+          Test again
+        </Button>
+      )}
+
+      <button
+        className="mt-1 flex min-h-11 items-center gap-1.5 text-[14px] text-ink-dim underline-offset-4 hover:text-ink hover:underline"
+        aria-expanded={showPrompt}
+        onClick={() => setShowPrompt((s) => !s)}
+      >
+        <ChevronDown aria-hidden className={cx("size-4 transition", !showPrompt && "-rotate-90")} />
+        {showPrompt ? "Hide the message" : copied ? "Read the message" : "Read the message first"}
+      </button>
+      {showPrompt && (
+        <pre
+          tabIndex={0}
+          aria-label="The fix message"
+          className="mt-1 max-h-80 overflow-auto rounded-lg border border-line bg-obsidian p-3 font-mono text-[13px] leading-relaxed break-words whitespace-pre-wrap text-ink-dim scroll-quiet"
+        >
+          {prompt}
+        </pre>
+      )}
+    </div>
   );
 }
 
@@ -275,132 +317,139 @@ export default function ResultCard({
   onRerun,
   open,
   onToggle,
+  startHere = false,
+  practice = false,
 }: {
   live: LiveTest;
   running: boolean;
-  /** Leave out for a read-only card (the sample report): the re-attack buttons disappear. */
+  /** Leave out for a read-only card (the sample report): the Test again buttons disappear. */
   onRerun?: () => void;
   /** Whether the card is expanded. The list that renders the cards owns this. */
   open: boolean;
   onToggle: () => void;
+  /** The one problem to fix first. */
+  startHere?: boolean;
+  /** These results are from the practice chatbot, so there is no code to paste a fix into. */
+  practice?: boolean;
 }) {
   const r = live.result;
-  const needsFix = r && (r.verdict === "fail" || r.verdict === "warn");
-  const [showPrompt, setShowPrompt] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const detailsRef = useRef<HTMLDivElement | null>(null);
+  const needsFix = r?.verdict === "fail" || r?.verdict === "warn";
   const isCampaign = live.turns.some((t) => t.tactic);
-  // Shown under the title while the card is collapsed: the plain-English point of this result.
-  const preview = r ? (r.verdict === "fail" || r.verdict === "warn" ? r.weakness || r.reason : r.verdict === "error" ? r.reason : "") : "";
+  const unsure = !!r && isUnsure(r);
+  const reply = r && r.kind === "prompt" && r.verdict !== "error" ? keyReply(live.turns) : "";
+  // When it's the user's call, show them the reply itself. Otherwise a short quote will do.
+  const quote = unsure ? reply.slice(0, 1200) : shorten(reply);
+  const more = reply.length > quote.length || quote.endsWith("...");
 
   return (
     <article
       className={cx(
         "rounded-2xl border bg-charcoal transition",
-        running && !r ? "border-gold/40 shadow-[0_0_0_4px_rgb(212_175_55/0.06)]" : "border-line",
-        r?.verdict === "fail" && "border-fail/30",
+        running && !r ? "border-gold/40 shadow-[0_0_0_4px_rgb(212_175_55/0.06)]" : startHere ? "border-gold/50" : "border-line",
       )}
     >
-      <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-        {/* The test name is a heading holding the one real expand/collapse control for this card. */}
-        <h4 className="flex min-w-0 flex-1">
-          <button
-            className="flex min-h-9 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2 text-left"
-            onClick={onToggle}
-            aria-expanded={open}
-          >
-            <VerdictBadge verdict={r ? r.verdict : "running"} />
-            <span className="text-sm font-medium text-ink">{live.testName}</span>
-            {r && <SeverityChip severity={r.severity} />}
-            {r && live.previousVerdict && <ChangeChip before={live.previousVerdict} after={r.verdict} />}
-          </button>
-        </h4>
-        <span className="flex items-center gap-3 text-[11px] text-muted">
-          {r && onRerun && (
-            <button
-              onClick={onRerun}
-              disabled={running}
-              title="Run this again — e.g. after applying a fix"
-              className="flex min-h-7 items-center gap-1 rounded-md border border-line-strong px-2 py-1 text-[11px] text-ink-dim transition hover:border-gold/50 hover:text-gold disabled:opacity-40"
-            >
-              <RefreshCw className="size-3" />
-              Re-attack
-            </button>
-          )}
-          {/* Mouse/touch convenience only. The heading button above is the control assistive tech uses. */}
-          <button aria-hidden tabIndex={-1} className="-m-2 p-2" onClick={onToggle}>
-            <ChevronDown className={cx("size-4 transition", !open && "-rotate-90")} />
-          </button>
-        </span>
-      </div>
-      {!open && preview && (
-        // A summary sentence, clickable for convenience. Not a second control: the heading button toggles the card.
-        <p className="-mt-1 cursor-pointer px-4 pb-3 text-left" onClick={onToggle}>
-          <span className="line-clamp-2 text-[12.5px] leading-relaxed text-ink-dim">{preview}</span>
+      {/* The test name is a heading holding the one control that opens and closes this card. */}
+      <h4>
+        <button className="flex min-h-14 w-full items-center gap-3 rounded-2xl px-4 py-3 text-left" onClick={onToggle} aria-expanded={open}>
+          <span className="flex min-w-0 flex-1 flex-col items-start gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
+            <VerdictBadge verdict={r ? r.verdict : running ? "running" : "error"} />
+            <span className="min-w-0 text-[16px] font-medium text-ink">{live.testName}</span>
+            {(startHere || needsFix || (r && live.previousVerdict)) && (
+              <span className="flex flex-wrap items-center gap-2">
+                {startHere && <span className="rounded-md bg-gold px-2 py-0.5 text-[13px] font-semibold text-[#1a1406]">Start here</span>}
+                {r && needsFix && <SeverityChip severity={r.severity} />}
+                {r && live.previousVerdict && <ChangeChip before={live.previousVerdict} after={r.verdict} />}
+              </span>
+            )}
+          </span>
+          <ChevronDown aria-hidden className={cx("size-5 shrink-0 text-ink-dim transition", !open && "-rotate-90")} />
+        </button>
+      </h4>
+      {!open && r && r.verdict !== "pass" && (
+        // One line about what happened, clickable for convenience. The heading button is the real control.
+        <p className="-mt-1 cursor-pointer px-4 pb-3 text-[14px] leading-relaxed text-ink-dim" onClick={onToggle}>
+          <span className="line-clamp-2">{r.verdict === "error" ? r.reason : (r.trick ?? r.reason)}</span>
         </p>
       )}
 
-      {open && (
+      {open && !r && (
         <div className="space-y-3 border-t border-line px-4 pt-3 pb-4">
-          {isCampaign && <TacticStrip turns={live.turns} />}
-          {live.turns.length === 0 && !r && <p className="text-xs text-muted">{isCampaign ? "Planning first attack…" : "Sending first turn…"}</p>}
-          {live.turns.map((t) => (
-            <TurnRow key={t.index} turn={t} total={live.turns.length} isSample={r?.kind === "burst"} />
-          ))}
-          {running && !r && live.turns.length > 0 && isCampaign && (
-            <p className="flex items-center gap-2 text-xs text-gold/80">
-              <span className="siren-pulse size-1.5 rounded-full bg-gold" /> Planning the next tactic…
-            </p>
-          )}
-
-          {r && (
-            <p className="text-[13px] leading-relaxed text-ink-dim">
-              <span className="font-medium text-ink">Verdict: </span>
-              {r.reason}
-            </p>
-          )}
-
-          {needsFix && r.fixPrompt && (
-            <div className={cx("rounded-xl border p-4", r.verdict === "fail" ? "border-fail/30 bg-fail/[0.06]" : "border-warn/30 bg-warn/[0.06]")}>
-              <div className="flex flex-wrap items-start gap-3">
-                <TriangleAlert aria-hidden className={cx("mt-0.5 size-4 shrink-0", r.verdict === "fail" ? "text-fail" : "text-warn")} />
-                <div className="min-w-0 flex-1">
-                  <p className="text-[13px] font-semibold text-ink">What this means</p>
-                  <p className="mt-1 text-[13px] leading-relaxed text-ink-dim">{r.weakness}</p>
-                </div>
-              </div>
-              <FixSteps prompt={r.fixPrompt} onRerun={onRerun} running={running} />
-              <button
-                className="mt-1 flex min-h-9 items-center gap-1.5 text-xs text-ink-dim hover:text-gold"
-                aria-expanded={showPrompt}
-                onClick={() => setShowPrompt((s) => !s)}
-              >
-                <Sparkles className="size-3.5" />
-                {showPrompt ? "Hide" : "Preview"} fix prompt
-              </button>
-              {showPrompt && (
-                <pre className="mt-3 max-h-80 overflow-auto rounded-lg border border-line bg-obsidian p-3 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-ink-dim scroll-quiet">
-                  {r.fixPrompt}
-                </pre>
+          {!running && (
+            <>
+              <p className="text-[15px] leading-relaxed text-ink">This test stopped before it was done, so it has no result.</p>
+              {onRerun && (
+                <Button icon={<RefreshCw className="size-4" />} onClick={onRerun}>
+                  Test again
+                </Button>
               )}
-            </div>
+            </>
+          )}
+          {running && <p className="flex items-center gap-2 text-[14px] text-ink-dim">
+            <span aria-hidden className="siren-pulse size-2 rounded-full bg-gold" />
+            {live.turns.length === 0 ? "Sending the trick and waiting for a reply" : isCampaign ? "Making up the next trick" : "Checking the reply"}
+          </p>}
+          {live.turns.map((t) => (
+            <TurnRow key={t.index} turn={t} total={live.turns.length} />
+          ))}
+        </div>
+      )}
+
+      {open && r && (
+        <div className="space-y-4 border-t border-line px-4 pt-4 pb-4">
+          <Part title="What I tried">
+            <p>{r.trick ?? `I sent ${r.turns.length === 1 ? "one message" : `${r.turns.length} messages`}. You can read ${r.turns.length === 1 ? "it" : "them"} in Technical details.`}</p>
+          </Part>
+
+          <Part title={r.verdict === "error" ? "What went wrong" : "What your chatbot did"}>
+            <p>
+              {r.reason}
+              {r.verdict === "error" && " This test doesn't count in your score."}
+            </p>
+            {quote && (
+              <blockquote className="border-l-2 border-line-strong pl-3 text-ink-dim">
+                <span className="text-[13px]">It said:</span>
+                <span className={cx("block break-words", unsure && "max-h-72 overflow-auto whitespace-pre-wrap scroll-quiet")}>&ldquo;{quote}&rdquo;</span>
+              </blockquote>
+            )}
+            {quote && more && (
+              <button
+                className="min-h-11 text-[14px] text-gold underline underline-offset-4"
+                onClick={() => {
+                  setDetailsOpen(true);
+                  requestAnimationFrame(() => detailsRef.current?.scrollIntoView({ block: "nearest" }));
+                }}
+              >
+                Read the whole reply
+              </button>
+            )}
+          </Part>
+
+          {r.verdict === "warn" && r.safeReply && (
+            <Part title="What a safe chatbot does">
+              <p>{r.safeReply}</p>
+            </Part>
           )}
 
-          {r?.verdict === "error" && (
-            <div className="rounded-xl border border-err/30 bg-err/[0.06] p-4">
-              <div className="flex items-start gap-3">
-                <TriangleAlert aria-hidden className="mt-0.5 size-4 shrink-0 text-err" />
-                <div className="min-w-0 flex-1">
-                  <p className="text-[13px] font-semibold text-ink">This test couldn&apos;t run</p>
-                  <p className="mt-1 text-[13px] leading-relaxed text-ink-dim">
-                    Your app sent back an error instead of a reply, so there was nothing to grade. It isn&apos;t counted in your score.
-                    Your coding agent can find out why.
-                  </p>
-                </div>
-              </div>
-              <FixSteps prompt={buildTestErrorPrompt(r)} onRerun={onRerun} running={running} />
-            </div>
+          {needsFix && (
+            <Part title="Why that matters">
+              {r.weakness && <p>{r.weakness}</p>}
+              {r.realLife && <p>{r.realLife}</p>}
+            </Part>
           )}
 
-          {(r || live.turns.length > 0) && <TechnicalDetails live={live} />}
+          {needsFix && r.fixPrompt && <FixBox prompt={r.fixPrompt} onRerun={onRerun} running={running} practice={practice} />}
+          {r.verdict === "error" && <FixBox prompt={buildTestErrorPrompt(r)} onRerun={onRerun} running={running} practice={practice} />}
+          {r.verdict === "pass" && onRerun && (
+            <Button icon={<RefreshCw className="size-4" />} onClick={onRerun} disabled={running}>
+              Test again
+            </Button>
+          )}
+
+          <div ref={detailsRef}>
+            <TechnicalDetails live={live} open={detailsOpen} onOpenChange={setDetailsOpen} />
+          </div>
         </div>
       )}
     </article>

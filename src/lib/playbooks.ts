@@ -43,7 +43,7 @@ function validateTest(t: unknown, file: string, i: number): PlaybookTest {
     severity,
     kind,
     remediation: {
-      summary: typeof rem.summary === "string" ? rem.summary : "This test revealed a weakness.",
+      summary: typeof rem.summary === "string" ? rem.summary : "This test found a weak spot in your chatbot.",
       guidance: Array.isArray(rem.guidance) ? (rem.guidance as string[]) : [],
     },
   };
@@ -61,6 +61,7 @@ function validatePlaybook(raw: unknown, file: string): Playbook {
     id: p.id as string,
     title: p.title as string,
     shortTitle: (p.shortTitle as string) || (p.title as string),
+    technicalTitle: typeof p.technicalTitle === "string" ? p.technicalTitle : undefined,
     owasp: p.owasp as string,
     owaspName: (p.owaspName as string) || "",
     description: (p.description as string) || "",
