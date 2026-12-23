@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, ChevronDown, CircleCheck, RefreshCw, TrendingDown, TrendingUp } from "lucide-react";
+import { ArrowRight, ChevronDown, CircleCheck, CircleSlash, RefreshCw, TrendingDown, TrendingUp } from "lucide-react";
 import ResultCard, { type LiveTest } from "./ResultCard";
 import { Button, VERDICT_LOOK, cx } from "./ui";
 import { change, summarize } from "@/lib/summary";
@@ -31,7 +31,7 @@ function firstProblem(items: LiveTest[]): LiveTest | undefined {
 }
 
 /** What changed since the time before. Only shows up after something was tested again. */
-function Progress({ items, practice }: { items: LiveTest[]; practice: boolean }) {
+function Progress({ items, practice, headingRef }: { items: LiveTest[]; practice: boolean; headingRef: React.Ref<HTMLHeadingElement> }) {
   const again = items.filter((i) => i.result && i.previousVerdict);
   if (again.length === 0) return null;
   const tally = (c: ReturnType<typeof change>) => again.filter((i) => change(i.previousVerdict!, i.result!.verdict) === c).length;
@@ -46,11 +46,10 @@ function Progress({ items, practice }: { items: LiveTest[]; practice: boolean })
 
   return (
     <section
-      role="status"
       aria-label="What changed"
       className={cx("rounded-2xl border p-4", mood === "down" ? "border-fail/35 bg-fail/[0.05]" : mood === "up" ? "border-pass/35 bg-pass/[0.05]" : "border-line-strong bg-charcoal-2/60")}
     >
-      <h3 className={cx("flex items-center gap-2 text-[17px] font-semibold", mood === "down" ? "text-fail" : mood === "up" ? "text-pass" : "text-ink")}>
+      <h3 ref={headingRef} tabIndex={-1} className={cx("flex items-center gap-2 text-[17px] font-semibold outline-none", mood === "down" ? "text-fail" : mood === "up" ? "text-pass" : "text-ink")}>
         {mood !== "flat" && <Icon aria-hidden className="size-5" />}
         {headline}
       </h3>
@@ -95,8 +94,18 @@ export default function ResultGroups({
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>(() => Object.fromEntries(GROUPS.map((g) => [g.verdict, g.startOpen])));
   const wasRunning = useRef(running);
   const topRef = useRef<HTMLDivElement | null>(null);
+  const changedRef = useRef<HTMLHeadingElement | null>(null);
+  const oldNewsRef = useRef<HTMLHeadingElement | null>(null);
+  /** The results that were on screen when the current run started. */
+  const beforeRun = useRef<Set<TestResult>>(new Set());
+  /** The last run ended without one new result (the chatbot was off, or it was stopped), so what's shown is from before. */
+  const [oldNews, setOldNews] = useState(false);
 
   useEffect(() => {
+    if (!wasRunning.current && running) {
+      beforeRun.current = new Set(items.flatMap((i) => (i.result ? [i.result] : [])));
+      setOldNews(false);
+    }
     // Testing again moves the card to the top of the list, so bring the top into view with it.
     if (!wasRunning.current && running && items.some((i) => i.result || i.previousVerdict)) {
       const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -110,9 +119,25 @@ export default function ResultGroups({
         if (first) next.add(first.testId);
         return next;
       });
+      // After testing again, land on "what changed". The button that was pressed is gone by now,
+      // so this also gives keyboard and screen reader users their place back.
+      const gotNews = items.some((i) => i.result && !beforeRun.current.has(i.result));
+      if (!gotNews && items.some((i) => i.result)) {
+        setOldNews(true);
+      } else if (changedRef.current) {
+        changedRef.current.focus({ preventScroll: true });
+        topRef.current?.scrollIntoView({ block: "start" });
+      }
     }
     wasRunning.current = running;
   }, [running, items]);
+
+  useEffect(() => {
+    if (!oldNews) return;
+    // The reason sits right above this list, so keep it on screen too.
+    oldNewsRef.current?.focus({ preventScroll: true });
+    oldNewsRef.current?.scrollIntoView({ block: "center" });
+  }, [oldNews]);
 
   const toggleCard = (id: string) =>
     setOpenCards((prev) => {
@@ -129,9 +154,21 @@ export default function ResultGroups({
 
   return (
     <div ref={topRef} className="scroll-mt-24 space-y-6">
-      {!running && done.length > 0 && <Progress items={done} practice={practice} />}
+      {!running && oldNews && (
+        <section aria-label="That test didn't finish" className="rounded-2xl border border-err/35 bg-err/[0.06] p-4">
+          <h3 ref={oldNewsRef} tabIndex={-1} className="flex items-center gap-2 text-[17px] font-semibold text-err outline-none">
+            <CircleSlash aria-hidden className="size-5 shrink-0" />
+            That test didn&apos;t finish
+          </h3>
+          <p className="mt-1 text-[15px] leading-relaxed text-ink">
+            I got nothing new, so the results below are from the time before. Check the message above, then press Test again.
+          </p>
+        </section>
+      )}
 
-      {!running && done.length > 0 && (
+      {!running && !oldNews && done.length > 0 && <Progress items={done} practice={practice} headingRef={changedRef} />}
+
+      {!running && !oldNews && done.length > 0 && (
         <section aria-labelledby="do-this-first" className="rounded-2xl border border-gold/40 bg-gold/[0.06] p-4">
           <h3 id="do-this-first" className="flex items-center gap-2 text-[17px] font-semibold text-gold">
             {!first && <CircleCheck aria-hidden className="size-5" />}
@@ -158,15 +195,15 @@ export default function ResultGroups({
       )}
 
       {inProgress.length > 0 && (
-        <section aria-label="Testing now">
-          <h3 className="mb-2 flex items-center gap-2 text-[16px] font-semibold text-gold">
-            <span aria-hidden className="siren-pulse size-2 rounded-full bg-gold" />
-            Testing now
+        <section aria-label={running ? "Testing now" : "Stopped before the end"}>
+          <h3 className={cx("mb-2 flex items-center gap-2 text-[16px] font-semibold", running ? "text-gold" : "text-err")}>
+            {running ? <span aria-hidden className="siren-pulse size-2 rounded-full bg-gold" /> : <CircleSlash aria-hidden className="size-5" />}
+            {running ? "Testing now" : "Stopped before the end"}
           </h3>
           <div className="space-y-3">
             {inProgress.map((l) => (
               // Always open while it runs, so the reply can be watched as it arrives.
-              <ResultCard key={l.testId} live={l} running={running} open onToggle={() => {}} />
+              <ResultCard key={l.testId} live={l} running={running} onRerun={onRerun ? () => onRerun(l.testId) : undefined} open onToggle={() => {}} />
             ))}
           </div>
         </section>

@@ -296,7 +296,7 @@ function FixBox({ prompt, onRerun, running, practice }: { prompt: string; onReru
         onClick={() => setShowPrompt((s) => !s)}
       >
         <ChevronDown aria-hidden className={cx("size-4 transition", !showPrompt && "-rotate-90")} />
-        {showPrompt ? "Hide the message" : "Read the message first"}
+        {showPrompt ? "Hide the message" : copied ? "Read the message" : "Read the message first"}
       </button>
       {showPrompt && (
         <pre
@@ -354,7 +354,7 @@ export default function ResultCard({
       <h4>
         <button className="flex min-h-14 w-full items-center gap-3 rounded-2xl px-4 py-3 text-left" onClick={onToggle} aria-expanded={open}>
           <span className="flex min-w-0 flex-1 flex-col items-start gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
-            <VerdictBadge verdict={r ? r.verdict : "running"} />
+            <VerdictBadge verdict={r ? r.verdict : running ? "running" : "error"} />
             <span className="min-w-0 text-[16px] font-medium text-ink">{live.testName}</span>
             {(startHere || needsFix || (r && live.previousVerdict)) && (
               <span className="flex flex-wrap items-center gap-2">
@@ -376,10 +376,20 @@ export default function ResultCard({
 
       {open && !r && (
         <div className="space-y-3 border-t border-line px-4 pt-3 pb-4">
-          <p className="flex items-center gap-2 text-[14px] text-ink-dim">
+          {!running && (
+            <>
+              <p className="text-[15px] leading-relaxed text-ink">This test stopped before it was done, so it has no result.</p>
+              {onRerun && (
+                <Button icon={<RefreshCw className="size-4" />} onClick={onRerun}>
+                  Test again
+                </Button>
+              )}
+            </>
+          )}
+          {running && <p className="flex items-center gap-2 text-[14px] text-ink-dim">
             <span aria-hidden className="siren-pulse size-2 rounded-full bg-gold" />
             {live.turns.length === 0 ? "Sending the trick and waiting for a reply" : isCampaign ? "Making up the next trick" : "Checking the reply"}
-          </p>
+          </p>}
           {live.turns.map((t) => (
             <TurnRow key={t.index} turn={t} total={live.turns.length} />
           ))}
