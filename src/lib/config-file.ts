@@ -7,6 +7,8 @@ import { parseTargetConfig } from "./target-config";
 import type { TargetConfig } from "./types";
 
 const MAX_BYTES = 100_000;
+/** A file saved this recently may still be half written. Look again on the next check before complaining. */
+const STILL_WRITING_MS = 2000;
 
 /**
  * Where the coding agent is asked to save the setup: `siren.config.json` in the Siren folder
@@ -23,6 +25,12 @@ function candidatePaths(): string[] {
   return process.env.SIREN_CONFIG_FILE?.trim() ? [primary] : [primary, path.join(os.homedir(), ".siren", "target.json")];
 }
 
+/** The port the launcher started the practice chatbot on (bin/launcher.js), if it did. */
+function demoPort(): number | undefined {
+  const port = Number(process.env.SIREN_DEMO_PORT);
+  return Number.isInteger(port) && port > 0 && port < 65536 ? port : undefined;
+}
+
 export interface DetectedConfig {
   /** Absolute path the agent should save to. Goes into the setup prompt. */
   path: string;
@@ -31,22 +39,34 @@ export interface DetectedConfig {
   mtime?: number;
   target?: TargetConfig;
   error?: string;
+  /** The folder this Siren runs from, so starting it twice opens the one that's already running. */
+  home: string;
+  /** Where the practice chatbot is listening. Missing when the launcher didn't start one. */
+  demoPort?: number;
+}
+
+/** Windows PowerShell saves text as UTF-16 unless told otherwise, so read both kinds. */
+export function decodeText(bytes: Buffer): string {
+  if (bytes[0] === 0xff && bytes[1] === 0xfe) return bytes.subarray(2).toString("utf16le");
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return Buffer.from(bytes.subarray(2, bytes.length - (bytes.length % 2))).swap16().toString("utf16le");
+  return bytes.toString("utf8").replace(/^\uFEFF/, "");
 }
 
 export async function readConfigFile(): Promise<DetectedConfig> {
-  const savePath = configFilePath();
+  const base = { path: configFilePath(), home: process.cwd(), demoPort: demoPort() };
   for (const file of candidatePaths()) {
     try {
       const stat = await fs.stat(file);
       if (!stat.isFile()) continue;
-      if (stat.size > MAX_BYTES) return { path: savePath, found: true, mtime: stat.mtimeMs, error: "The saved setup file is too large to be a Siren setup." };
-      const parsed = parseTargetConfig(await fs.readFile(file, "utf8"));
-      return parsed.ok
-        ? { path: savePath, found: true, mtime: stat.mtimeMs, target: parsed.target }
-        : { path: savePath, found: true, mtime: stat.mtimeMs, error: parsed.error };
+      const mtime = stat.mtimeMs;
+      if (stat.size > MAX_BYTES) return { ...base, found: true, mtime, error: "That file is too big to be a Siren setup. Ask your coding agent to save only the setup." };
+      const parsed = parseTargetConfig(decodeText(await fs.readFile(file)));
+      if (parsed.ok) return { ...base, found: true, mtime, target: parsed.target };
+      if (Date.now() - mtime < STILL_WRITING_MS) return { ...base, found: false };
+      return { ...base, found: true, mtime, error: parsed.error };
     } catch {
       /* not there: try the next place */
     }
   }
-  return { path: savePath, found: false };
+  return { ...base, found: false };
 }
