@@ -42,6 +42,8 @@ export interface PlaybookTest {
   technicalName?: string;
   /** What Siren tried, in one plain sentence that starts with "I". */
   trick?: string;
+  /** What the chatbot did when one of this test's `detect` rules catches it, in one plain sentence. */
+  gotThrough?: string;
   /** Why the problem matters, as an everyday example. */
   realLife?: string;
   /** What a safe reply looks like, in plain words. Used on the card and in the fix prompt. */
