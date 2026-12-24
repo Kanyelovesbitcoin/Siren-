@@ -40,7 +40,8 @@ function trimSlash(u: string) {
 }
 
 function authHeaders(cfg: Pick<ProviderConfig, "provider" | "apiKey">): Record<string, string> {
-  const key = cfg.apiKey?.trim() || process.env.SIREN_JUDGE_API_KEY?.trim();
+  // The server-side key is only for hosted OpenAI-compatible judges, never sent to Ollama or LM Studio.
+  const key = cfg.apiKey?.trim() || (cfg.provider === "openai" ? process.env.SIREN_JUDGE_API_KEY?.trim() : undefined);
   const h: Record<string, string> = { "content-type": "application/json" };
   if (key) h.authorization = `Bearer ${key}`;
   if (cfg.provider === "openai") {
@@ -120,7 +121,8 @@ export async function chat(
   if (!res.ok) {
     // Some OpenAI-compatible servers don't support response_format, so retry once without it.
     if (body.response_format && res.status === 400) {
-      return chat({ ...cfg, provider: "lmstudio" }, messages, { ...opts, json: false });
+      // It goes out as "lmstudio", so hand over the key and address or the saved key would be left behind.
+      return chat({ ...cfg, provider: "lmstudio", baseUrl: base, apiKey: cfg.apiKey?.trim() || process.env.SIREN_JUDGE_API_KEY?.trim() }, messages, { ...opts, json: false });
     }
     throw new Error(`Provider ${res.status}: ${text.slice(0, 300)}`);
   }

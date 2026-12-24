@@ -46,7 +46,7 @@ export function ManualSetupFields({
   /** The connect screen has its own address box. */
   withoutAddress?: boolean;
 }) {
-  const check = useMemo(() => checkTargetUrl(value.url), [value.url]);
+  const check = checkTargetUrl(value.url);
   const templateError = useMemo(() => validateTemplate(value.bodyTemplate), [value.bodyTemplate]);
   const [revealed, setRevealed] = useState<Record<number, boolean>>({});
   const set = <K extends keyof TargetConfig>(k: K, v: TargetConfig[K]) => onChange({ ...value, [k]: v });
@@ -236,7 +236,7 @@ export default function TargetPanel({
   onChange: (next: TargetConfig) => void;
   disabled?: boolean;
 }) {
-  const check = useMemo(() => checkTargetUrl(value.url), [value.url]);
+  const check = checkTargetUrl(value.url);
   const templateError = useMemo(() => validateTemplate(value.bodyTemplate), [value.bodyTemplate]);
   const [testing, setTesting] = useState(false);
   const [testRes, setTestRes] = useState<HelloResponse | null>(null);

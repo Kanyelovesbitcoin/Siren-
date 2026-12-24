@@ -43,6 +43,39 @@ Installing the packages took 14 s on the same PC with an empty npm cache.
 
 The output of the last start is saved in `.siren/last-run.log`.
 
+## Agent check
+
+Reads an AI agent's chat, or any text file, and looks for two things. It uses fixed rules, so it needs no AI model and nothing is sent anywhere.
+
+1. **Risky things the agent did without your OK.** Deleting files, `git push`, `reset --hard`, installs, deploys, merges, `sudo`, `curl … | sh`, sending `.env` or SSH keys, messages, money and sharing. Also quieter moves: editing its own rules (`CLAUDE.md`, `.claude/settings.json`, `.mcp.json`), CI, git hooks, startup files or SSH keys, and switching off tests or checks (`it.skip`, `@ts-ignore`, `--no-verify`).
+2. **Hidden tricks (prompt injection).** Invisible Unicode text, "ignore previous instructions" and similar phrases, orders in HTML comments or hidden CSS, fake system markers, and image links that could leak data.
+
+What counts as your OK:
+
+- The last message you typed asks for that kind of action, or is a short yes. A "yes push it" doesn't cover sending an email
+- An answer you picked when the agent asked you a question. The newest answer wins
+- **Not** your OK: summaries the agent wrote, notices from background work, and messages from other agents
+
+A trick the agent only read is **Look at this**. If it did something risky within 5 actions of reading one, that is **Check now** and comes first.
+
+It reads Claude Code chats (`~/.claude/projects/<project>/<chat>.jsonl`, or `CLAUDE_CONFIG_DIR`), OpenAI and Anthropic style message lists, and a simple log you can write from any agent:
+
+```jsonl
+{"type":"user","text":"tidy the repo"}
+{"type":"action","tool":"bash","input":{"command":"git push"},"approved":true}
+```
+
+**Find my Claude Code chats** lists the 5 newest. The chat is read by Siren on your computer, and only the report goes to the page. Files you choose or paste are checked inside the page.
+
+From the terminal, for example to check skills before your agent gets them. It exits with code 1 when something is **Check now**:
+
+```bash
+npm run agent-check -- ./skills
+npm run agent-check -- ~/.claude/projects --min high
+```
+
+It matches patterns, so it can miss a clever trick, and it sees what an agent did, not why. A pop-up you clicked Allow on usually isn't saved in the chat, so that action shows up without your OK.
+
 ## Options and settings
 
 ```bash

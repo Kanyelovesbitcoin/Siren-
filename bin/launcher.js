@@ -104,6 +104,9 @@ const HELP = `
     --dev                     For changing Siren's own code: reloads when a file changes
     --verbose                 Show everything the server prints
     --version, -v             Show the version
+
+  Check files or AI agent chats without opening Siren
+    npm run agent-check -- <file or folder>
 `;
 
 function parseArgs(argv) {

@@ -32,8 +32,9 @@
     "build": "next build",
     "postbuild": "node bin/build-stamp.js",
     "typecheck": "tsc --noEmit",
-    "test": "node bin/test-grading.js && node bin/test-setup.js",
+    "test": "node bin/test-grading.js && node bin/test-setup.js && node --test tests/agentcheck.test.mjs",
     "validate:playbooks": "node bin/validate-playbooks.js",
+    "agent-check": "node bin/agent-check.mjs",
     "prepack": "npm run build"
   },
   "dependencies": {

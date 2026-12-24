@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Bot, CircleCheck, Download, Eraser, House, Info, Lock, MessageCircle, Play, RefreshCw, TriangleAlert } from "lucide-react";
 import AttackerBar from "./AttackerBar";
+import AgentCheckScreen from "./AgentCheckScreen";
 import ConnectScreen, { type Connection } from "./ConnectScreen";
 import MoreOptions from "./MoreOptions";
 import ProblemCard from "./ProblemCard";
@@ -19,7 +20,7 @@ import { Button, cx } from "./ui";
 import { blankTarget, isGuessedBody, problemFromHalt, retriesByItself, type ProblemKind } from "@/lib/connection";
 import { PROVIDER_PRESETS } from "@/lib/providers";
 import { toMarkdown } from "@/lib/report";
-import { checkTargetUrl } from "@/lib/safety";
+import { checkTargetUrl, rememberExtraHosts } from "@/lib/safety";
 import { loadSession, saveSession, type Stopped } from "@/lib/session";
 import { buildConnectFixPrompt } from "@/lib/setup-prompt";
 import { summarize } from "@/lib/summary";
@@ -82,8 +83,8 @@ interface LogLine {
   early: boolean;
 }
 
-/** start = what Siren is, one button · connect = the 1, 2, 3 for your own chatbot · workspace = the test and its results */
-type View = "start" | "connect" | "workspace";
+/** start = what Siren is, one button · connect = the 1, 2, 3 for your own chatbot · workspace = the test and its results · agent = what an AI agent did */
+type View = "start" | "connect" | "workspace" | "agent";
 
 /** What /api/target/test and /api/target/discover send back. */
 interface HelloResponse {
@@ -282,7 +283,7 @@ export default function Dashboard() {
     // unless there is a chatbot of your own to test again.
     const wasOn = saved?.view ?? (saved ? "workspace" : "start");
     const ready = !!saved?.target?.url && !savedIsDemo;
-    setView(wasOn === "connect" ? (session ? "connect" : "start") : wasOn === "workspace" && (hasRun || ready) ? "workspace" : "start");
+    setView(wasOn === "agent" ? "agent" : wasOn === "connect" ? (session ? "connect" : "start") : wasOn === "workspace" && (hasRun || ready) ? "workspace" : "start");
 
     // Launched with `npm run try`: the practice chatbot is already running. Use Siren's own rules
     // and every trick, and show the start screen.
@@ -352,7 +353,8 @@ export default function Dashboard() {
   const refreshPlaybooks = useCallback(async () => {
     try {
       const res = await fetch("/api/playbooks", { cache: "no-store" });
-      const data = (await res.json()) as { playbooks: Playbook[]; errors: PlaybookLoadError[]; dir: string };
+      const data = (await res.json()) as { playbooks: Playbook[]; errors: PlaybookLoadError[]; dir: string; extraHosts?: string[] };
+      rememberExtraHosts(data.extraHosts ?? []);
       setPlaybooks(data.playbooks);
       playbooksRef.current = data.playbooks;
       setLoadErrors(data.errors);
@@ -414,7 +416,7 @@ export default function Dashboard() {
   retryRef.current = async () => {
     if (tried) await connectAndRun(tried, { again: true });
   };
-  const retrying = hydrated && !sample && view !== "start" && !running && conn?.status === "fail" && !!conn.problem && retriesByItself(conn.problem);
+  const retrying = hydrated && !sample && view !== "start" && view !== "agent" && !running && conn?.status === "fail" && !!conn.problem && retriesByItself(conn.problem);
   useEffect(() => {
     if (!retrying) return;
     let busy = false;
@@ -430,7 +432,7 @@ export default function Dashboard() {
     return () => clearInterval(timer);
   }, [retrying]);
 
-  const targetCheck = useMemo(() => checkTargetUrl(target.url), [target.url]);
+  const targetCheck = checkTargetUrl(target.url);
   const templateError = useMemo(() => validateTemplate(target.bodyTemplate), [target.bodyTemplate]);
   const hasModel = judge.mode === "judge" && !!judge.model.trim();
   const isDemo = sameTarget(target, demoTarget(demoPort));
@@ -1081,8 +1083,14 @@ export default function Dashboard() {
             setSample("requested");
             window.scrollTo(0, 0);
           }}
+          onCheckAgent={() => {
+            setView("agent");
+            window.scrollTo(0, 0);
+          }}
         />
       )}
+
+      {hydrated && !sample && view === "agent" && <AgentCheckScreen />}
 
       {hydrated && !sample && view === "connect" && (
         <ConnectScreen

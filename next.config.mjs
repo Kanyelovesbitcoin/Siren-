@@ -21,6 +21,7 @@ const nextConfig = {
   outputFileTracingIncludes: {
     "/api/playbooks": ["./playbooks/**/*.json"],
     "/api/audit": ["./playbooks/**/*.json"],
+    "/api/agent-check/samples": ["./examples/agent-check/**"],
   },
 };
 

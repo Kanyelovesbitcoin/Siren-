@@ -20,4 +20,11 @@ if (have[0] < need[0] || (have[0] === need[0] && have[1] < need[1])) {
   process.exit(1);
 }
 
-require("./launcher.js");
+if (process.argv[2] === "agent-check") {
+  // Checks files from the terminal, without opening Siren.
+  require("child_process")
+    .spawn(process.execPath, [require("path").join(__dirname, "agent-check.mjs")].concat(process.argv.slice(3)), { stdio: "inherit" })
+    .on("exit", function (code) { process.exit(code === null ? 1 : code); });
+} else {
+  require("./launcher.js");
+}

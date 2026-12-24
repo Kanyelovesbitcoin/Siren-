@@ -16,7 +16,7 @@ export interface TargetCheck {
   hostname?: string;
 }
 
-function extraHostsFromEnv(): string[] {
+export function extraHostsFromEnv(): string[] {
   // process.env is only meaningful on the server; on the client this is empty.
   if (typeof process === "undefined" || !process.env) return [];
   return (process.env.SIREN_ALLOWED_HOSTS ?? "")
@@ -27,7 +27,13 @@ function extraHostsFromEnv(): string[] {
     .filter((h) => /^[a-z0-9.\-[\]:]+$/.test(h) && !h.includes("*"));
 }
 
-export function allowedHosts(extra: string[] = extraHostsFromEnv()): string[] {
+/** The page can't read SIREN_ALLOWED_HOSTS, so the server tells it once and every screen agrees. The server still decides. */
+let toldByServer: string[] = [];
+export function rememberExtraHosts(hosts: string[]) {
+  toldByServer = hosts;
+}
+
+export function allowedHosts(extra: string[] = [...extraHostsFromEnv(), ...toldByServer]): string[] {
   return [...DEFAULT_ALLOWED_HOSTS, ...extra];
 }
 
@@ -65,11 +71,22 @@ export function checkTargetUrl(raw: string, extra?: string[]): TargetCheck {
   return { ok: true, url, hostname };
 }
 
+function hostIsLocal(host: string): boolean {
+  try {
+    return allowedHosts().includes(new URL(`http://${host}`).hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Reject cross-site requests to Siren's own API. A random web page you visit
  * must not be able to make your local Siren fire requests on your behalf.
  */
 export function isTrustedOrigin(request: Request): boolean {
+  // A web address that secretly points at this computer (DNS rebinding) still shows its own name here.
+  const askedFor = request.headers.get("host");
+  if (askedFor && !hostIsLocal(askedFor)) return false;
   const origin = request.headers.get("origin");
   const site = request.headers.get("sec-fetch-site");
   if (site && site !== "same-origin" && site !== "none") return false;

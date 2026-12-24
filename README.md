@@ -72,6 +72,19 @@ Then fix what got through:
 2. Paste it into your coding helper
 3. Restart your app, then click **Test again** in Siren
 
+## 5. Check what your AI agent did
+
+An AI agent is an AI that does things on your computer, like Claude Code. Siren can read your chat with it and show you the risky things it did without your OK, like deleting files, putting code online or sending messages.
+
+1. On Siren's first page, click **Check what it did**
+2. Click **Find my Claude Code chats** and pick one
+
+You get one plain answer on top (**Stop and check**, **Look at this** or **Looks fine**), then a card for each thing with what to do about it.
+
+You can also give it a file, like a web page, a document or a skill you downloaded. Siren looks for hidden orders in it that try to trick an AI.
+
+Siren only looks for your chats when you click. They never leave your computer. It can't see if you clicked Allow in a pop-up, so it may show you things you did say yes to.
+
 ## Common problems
 
 ### Windows asks if I trust the file

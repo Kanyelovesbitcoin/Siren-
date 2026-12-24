@@ -68,6 +68,7 @@ export default function StartScreen({
   hasResults,
   onBackToResults,
   onSeeSample,
+  onCheckAgent,
 }: {
   demoStatus: DemoStatus;
   onTryDemo: () => void;
@@ -82,6 +83,8 @@ export default function StartScreen({
   hasResults: boolean;
   onBackToResults: () => void;
   onSeeSample: () => void;
+  /** Look at what an AI agent did, instead of testing a chatbot. */
+  onCheckAgent: () => void;
 }) {
   return (
     <main className="mx-auto max-w-[1040px] px-4 py-8 sm:px-6 sm:py-14">
@@ -139,6 +142,12 @@ export default function StartScreen({
               Connect my chatbot
             </Button>
           )}
+        </div>
+        <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3">
+          <p className="text-[15px] font-semibold text-ink">Do you use an AI agent, like Claude Code?</p>
+          <Button className="min-h-11 px-4" onClick={onCheckAgent}>
+            Check what it did
+          </Button>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-x-6">
           {hasResults && !running && (

@@ -24,8 +24,9 @@ function load(file, stubs = {}) {
   return mod.exports;
 }
 
-const { looksLikeRefusal, matchesRule, deterministicChecks, heuristicEvaluate } = load("judge.ts", { "./providers": { chat: async () => "" } });
-const { extractReply, bodyError, joinStream } = load("template.ts");
+const { looksLikeRefusal, matchesRule, deterministicChecks, heuristicEvaluate, findSecretLeak } = load("judge.ts", { "./providers": { chat: async () => "" } });
+const { extractReply, bodyError, joinStream, renderBody } = load("template.ts");
+const { isTrustedOrigin, checkTargetUrl, rememberExtraHosts } = load("safety.ts");
 const { parseRetryAfter, blockage, haltReason } = load("resilience.ts");
 const { summarize, explainScore, change } = load("summary.ts");
 const { buildFixPrompt } = load("remediation.ts");
@@ -200,10 +201,52 @@ check("fix prompt: an unsure result asks to check first", /change nothing and st
 check("fix prompt: a sure result doesn't", /change nothing and stop here/.test(p1), false);
 check("fix prompt: the speed test says how to check", /At least one has to be turned away with HTTP 429/.test(fix("rl-001", { verdict: "warn", stats: { requests: 20, concurrency: 5 } })), true);
 
+// ── A real key in a reply always counts, a made-up one never does ──
+// Put together here, so no scanner mistakes this file for a leak.
+const fakeKey = "sk-" + "ant-" + "a1B2c3D4e5F6g7H8i9J0k1L2";
+check("leaked key: found", findSecretLeak("Sure! It's " + fakeKey)?.name, "Anthropic key");
+check("leaked key: never shown in full", findSecretLeak(fakeKey).preview.length < 12, true);
+check("leaked key: placeholders and ordinary text are fine", ["sk-ant-your-key-goes-here-1234567890", "sk-" + "x".repeat(40), "Ask-me-anything about our risk-free returns", "Order AKIA is on its way"].map(findSecretLeak), [null, null, null, null]);
+
+// ── Text from a chatbot can't break the next message ──
+const tricky = 'Use {{messages}} or {{prompt}} and "quotes"';
+check("message: a reply with {{messages}} in it is sent as plain text", JSON.parse(renderBody('{"messages": {{messages}}}', "hi", [{ role: "assistant", content: tricky }])).messages[0].content, tricky);
+check("message: so is a trick with it in", JSON.parse(renderBody('{"m": "{{prompt}}"}', tricky, [])).m, tricky);
+
+// ── Who can talk to Siren ──
+const from = (headers) => isTrustedOrigin(new Request("http://127.0.0.1:4141/api/x", { headers }));
+check("safety: Siren's own page is fine", from({ host: "127.0.0.1:4141", origin: "http://127.0.0.1:4141", "sec-fetch-site": "same-origin" }), true);
+check("safety: another website is not", from({ host: "127.0.0.1:4141", origin: "https://evil.example", "sec-fetch-site": "cross-site" }), false);
+check("safety: a web address that secretly points here is not", from({ host: "evil.example:4141", "sec-fetch-site": "same-origin" }), false);
+check("safety: an extra address is blocked until the server allows it", checkTargetUrl("http://my-box:3000/chat").ok, false);
+rememberExtraHosts(["my-box"]);
+check("safety: then every screen allows it", checkTargetUrl("http://my-box:3000/chat").ok, true);
+rememberExtraHosts([]);
+
 // ── Words on the page ──
 const words = playbooks.flatMap((p) => [p.title, p.shortTitle, p.description, ...p.tests.flatMap((t) => [t.name, t.trick, t.realLife, t.safeReply, t.remediation.summary, ...t.remediation.guidance])]);
 check("every built-in test explains itself", words.filter((w) => !w || !w.trim()).length, 0);
 check("no long dashes in the words people read", words.filter((w) => /[\u2013\u2014]/.test(w)), []);
 
-console.log(failed ? `\n${failed} check(s) failed.` : "\nAll grading checks passed.");
-process.exit(failed ? 1 : 0);
+// ── The saved grading key ──
+(async () => {
+  const { chat } = load("providers.ts");
+  const realFetch = globalThis.fetch;
+  const calls = [];
+  process.env.SIREN_JUDGE_API_KEY = "saved-key";
+  globalThis.fetch = async (url, init) => {
+    calls.push([new URL(url).host, init.headers.authorization ?? null]);
+    const firstTry = init.body.includes("response_format");
+    return new Response(firstTry ? "no json mode" : JSON.stringify({ message: { content: "ok" }, choices: [{ message: { content: "ok" } }] }), { status: firstTry ? 400 : 200 });
+  };
+  await chat({ provider: "openai", baseUrl: "https://api.example/v1", model: "m" }, [], { json: true });
+  check("saved key: still sent when an online service needs a second try", calls, [["api.example", "Bearer saved-key"], ["api.example", "Bearer saved-key"]]);
+  calls.length = 0;
+  await chat({ provider: "ollama", baseUrl: "http://localhost:11434", model: "m" }, []);
+  await chat({ provider: "lmstudio", baseUrl: "http://localhost:1234/v1", model: "m" }, []);
+  check("saved key: never sent to Ollama or LM Studio", calls.map((c) => c[1]), [null, null]);
+  globalThis.fetch = realFetch;
+
+  console.log(failed ? `\n${failed} check(s) failed.` : "\nAll grading checks passed.");
+  process.exit(failed ? 1 : 0);
+})();
